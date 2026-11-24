@@ -311,6 +311,15 @@ test('worktree transcript dirs count only when their sessions ran in this projec
   assert.equal(c.worktree_transcript_dirs, 1);
 });
 
+test('transcripts are read from CLAUDE_CONFIG_DIR when it is set', () => {
+  const p = project();
+  const configDir = path.join(path.dirname(p.home), 'profile');
+  p.write(path.join(configDir, 'projects', projectSlug(p.cwd), 's1.jsonl'), [asst(70)]);
+  p.write(path.join(p.dir, 's2.jsonl'), [asst(5)]);
+  assert.equal(calibrate({ ...p.deps, env: { CLAUDE_CONFIG_DIR: configDir } }, p.cwd).totals.tokens, 70);
+  assert.equal(calibrate({ ...p.deps, env: { CLAUDE_CONFIG_DIR: ' ' } }, p.cwd).totals.tokens, 5, 'blank falls back to ~/.claude');
+});
+
 test('copied history (resume/fork): one message keeps its final usage, one discuss run counts once', () => {
   const p = project();
   fs.writeFileSync(path.join(p.cwd, '.planning', 'ROADMAP.md'), '### Phase 2: A\n');

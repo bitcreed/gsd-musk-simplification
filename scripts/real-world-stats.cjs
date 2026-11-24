@@ -14,7 +14,7 @@ const { mergeCandidates } = require('../lib/audit.cjs');
 const { quantile, summary, fit } = require('../lib/calibrate.cjs');
 const { effectivePrices, priceCut } = require('../lib/pricing.cjs');
 
-const deps = { fs, homedir: os.homedir, now: () => new Date() };
+const deps = { fs, homedir: os.homedir, env: process.env, now: () => new Date() };
 const LEAN_MAX = 3;
 
 const MARKERS = [['pubspec.yaml', 'Dart'], ['Cargo.toml', 'Rust'], ['build.gradle', 'Kotlin'], ['build.gradle.kts', 'Kotlin'],
