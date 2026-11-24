@@ -100,7 +100,8 @@ function textCalibration(c, file) {
 const COMMIT_OK = /^(committed|nothing_to_commit|skipped_)/;
 function gsdCommit(cwd, message, files) {
   const main = require.main && require.main.filename;
-  const tools = main && /gsd-tools\.cjs$/.test(main) ? main : path.join(os.homedir(), '.claude', 'gsd-core', 'bin', 'gsd-tools.cjs');
+  const configDir = String(process.env.CLAUDE_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.claude');
+  const tools = main && /gsd-tools\.cjs$/.test(main) ? main : path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const r = spawnSync(process.execPath, [tools, 'query', 'commit', message, '--files', ...files], { cwd, encoding: 'utf8', timeout: 60000 });
   return commitVerdict(r.status, `${r.stdout || ''}`, `${r.stderr || ''}`);
 }
