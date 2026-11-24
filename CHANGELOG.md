@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.11 (2026-11-24)
+
+- **Honors `CLAUDE_CONFIG_DIR`.** With Claude Code's config moved out of `~/.claude`, `stats`,
+  `calibrate` and the retro found no transcripts, and `musk commit` outside gsd-tools looked
+  for gsd-tools in the wrong place. Both now read `$CLAUDE_CONFIG_DIR` first, then `~/.claude`.
+
 ## 0.5.10 (2026-11-19)
 
 - **Checked against gsd-core 1.22.0.** No code change; all tests pass on it. Core seam #6
