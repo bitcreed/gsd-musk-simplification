@@ -75,6 +75,7 @@
         "log",
         "reinstate",
         "confirm",
+        "attribute",
         "list",
         "pass",
         "phase-check",

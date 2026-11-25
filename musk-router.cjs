@@ -24,9 +24,12 @@ const { computeStats, snapshotRow } = require('./lib/stats.cjs');
 const { dueStep } = require('./lib/reminders.cjs');
 const { muskConfig } = require('./lib/config.cjs');
 const paths = require('./lib/paths.cjs');
+const scopes = require('./lib/scopes.cjs');
 
-const VALUE_FLAGS = new Set(['class', 'unit', 'ref', 'reason', 'phase', 'point', 'status', 'qty', 'since', 'out', 'message']);
-const SUBS = ['commit', 'record', 'log', 'reinstate', 'confirm', 'list', 'pass', 'phase-check', 'milestone-check', 'audit', 'calibrate', 'stats'];
+// gsd-tools consumes `--ws` itself (into GSD_WORKSTREAM), so `--workstream` is the spelling that
+// reaches musk through gsd_run; both are accepted.
+const VALUE_FLAGS = new Set(['class', 'unit', 'ref', 'reason', 'phase', 'point', 'status', 'qty', 'since', 'out', 'message', 'milestone', 'ws', 'workstream']);
+const SUBS = ['commit', 'record', 'log', 'reinstate', 'confirm', 'attribute', 'list', 'pass', 'phase-check', 'milestone-check', 'audit', 'calibrate', 'stats'];
 
 function parseArgs(argv) {
   const flags = {};
@@ -68,13 +71,15 @@ function textList(cuts) {
   if (!cuts.length) return 'No cuts recorded.';
   return cuts.map((c) => [
     c.id, c.class, c.unit, c.qty > 1 ? `x${c.qty}` : '', c.status, c.reinstated ? '[REINSTATED]' : '', c.unreviewed ? '[UNREVIEWED]' : '',
-    c.phase ? `phase ${c.phase}` : '', c.ref, '-', c.reason,
+    c.phase ? `phase ${c.ws ? `${c.ws}:` : ''}${c.phase}` : '', c.milestone || '', c.ambiguous ? `[AMBIGUOUS ${c.ambiguous.join('|')}]` : '', c.ref, '-', c.reason,
   ].filter(Boolean).join(' ')).join('\n');
 }
 
 function textStats(s) {
   return [
-    `musk stats${s.phase ? ` — phase ${s.phase}` : ''}`,
+    `musk stats${s.milestone ? ` — ${s.milestone}` : ''}${s.phase ? ` — phase ${s.key || s.phase}` : ''}`,
+    ...(s.measured ? [`measured: ${fmtTok(s.measured.tokens)} over ${s.measured.phases.length} phase(s) (${s.measured.basis})`] : []),
+    ...(s.ambiguous ? [`ambiguous: ${s.ambiguous} cut(s) whose milestone is unclear; settle with musk attribute`] : []),
     `cuts: ${s.cuts.applied} applied, ${s.cuts.proposed} proposed, ${s.cuts.rejected} rejected, ${s.cuts.reinstated} reinstated`,
     `add-back ratio: ${s.add_back_ratio === null ? 'n/a' : (s.add_back_ratio * 100).toFixed(0) + '%'}`,
     `gross savings: ${fmtQ(s.gross)}`,
@@ -144,17 +149,18 @@ function commitMusk(d, P, message) {
 }
 
 // milestone-check plus the settings in effect and `pass_due`: the milestone pass never ran, it is
-// enabled, and unstarted phases remain for it to trim.
-function milestoneStatus(d, planDir, stateDir, rootPlanDir, root) {
-  const mc = planning.milestoneCheck(d, planDir, stateDir, root);
+// enabled, and unstarted phases remain for it to trim. `entry`: a --milestone match to check
+// instead of planDir's current milestone.
+function milestoneStatus(d, planDir, stateDir, rootPlanDir, root, entry = null, ws = null) {
+  const mc = planning.milestoneCheck(d, planDir, stateDir, root, entry);
   const config = muskConfig(d, planDir, rootPlanDir);
   // A phase ticked `[x]` in ROADMAP.md (done or superseded) has nothing left to trim.
   let roadmap = '';
-  try { roadmap = d.fs.readFileSync(path.join(planDir, 'ROADMAP.md'), 'utf8'); } catch { /* none */ }
+  try { roadmap = d.fs.readFileSync((entry && entry.roadmap) || path.join(planDir, 'ROADMAP.md'), 'utf8'); } catch { /* none */ }
   const ticked = new Set([...roadmap.matchAll(/^\s*[-*]\s*\[[xX]\].*?\bPhase\s+(\d+(?:\.\d+)*)/gm)].map((m) => planning.normPhase(m[1])));
   const unstarted = mc.phases.filter((p) => !mc.phases_started.includes(p) && !ticked.has(p));
   const passDue = Boolean(mc.milestone) && !mc.marker_exists && unstarted.length > 0 && config.milestone_pass !== false && config.enabled !== false;
-  return { ...mc, pass_due: passDue, config };
+  return { ...mc, ...(ws ? { ws } : {}), pass_due: passDue, config };
 }
 
 function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
@@ -187,6 +193,43 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
 
   if (!SUBS.includes(sub)) return fail(`unknown subcommand ${JSON.stringify(sub)}; expected one of ${SUBS.join(', ')}`);
 
+  // Scopes: the root, live and archived workstreams (lib/scopes.cjs), read once on first use.
+  let idx = null;
+  const index = () => idx || (idx = scopes.buildIndex(d, rootPlanDir));
+  const place = (r) => scopes.place(index(), r);
+  const keyOf = (r) => scopes.rowKey(index(), r);
+  // A phase command works on the scope that owns the phase (hooks run without --ws).
+  const scopeFor = (phase) => scopes.phaseScope(d, P, phase);
+  const wsFlag = flags.ws !== undefined ? flags.ws : flags.workstream;
+  // --milestone -> its index entry; null without the flag; an error when unknown or ambiguous.
+  const milestoneEntry = () => {
+    if (!flags.milestone || flags.milestone === true) return { entry: null };
+    let hit = index().find(flags.milestone, wsFlag === undefined ? undefined : (wsFlag || null));
+    if (hit.length > 1 && P.ws && hit.some((m) => m.ws === P.ws)) hit = hit.filter((m) => m.ws === P.ws);
+    if (!hit.length) return { error: `no milestone ${flags.milestone}${wsFlag ? ` in workstream ${wsFlag}` : ''}` };
+    if (hit.length > 1) return { error: `milestone ${flags.milestone} is in several scopes (${hit.map((m) => m.ws || 'root').join(', ')}); add --workstream <name>` };
+    return { entry: hit[0] };
+  };
+  const label = (m) => m.version || m.slug;
+  // Where a phase lives: { ws, dir, milestone }. The live scope that owns it, else the one
+  // milestone (an archived one) that holds it.
+  const phaseHome = (ph) => {
+    const sc = scopeFor(ph);
+    if (scopes.liveOwns(d, sc.dir, ph)) return { ...sc, milestone: index().current(sc.ws || null, ph) };
+    const held = index().milestonesFor(ph);
+    return held.length === 1 ? { ws: held[0].ws || null, dir: held[0].scope, milestone: label(held[0]) } : { ...sc, milestone: null };
+  };
+  // ws and milestone recorded on a new row for this phase (or quick task).
+  const rowScope = (phaseArg, entry) => {
+    if (entry) return { ws: entry.ws, milestone: label(entry) };
+    const pp = ledger.parsePhase(phaseArg);
+    if (pp.quick) { const q = index().quick(pp.quick); if (q) return q; }
+    const ph = pp.phase && pp.phase !== 'quick' ? planning.normPhase(pp.phase) : null;
+    if (!ph) return { ws: P.ws || null, milestone: index().current(P.ws || null, null) };
+    const h = phaseHome(ph);
+    return { ws: h.ws || null, milestone: h.milestone };
+  };
+
   if (sub === 'commit') {
     // execute:post step: sweeps the ledger rows and calibration written during planning and
     // execution into history, as GSD does with its own artifacts. gsd-core dispatches it after
@@ -198,8 +241,11 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'log') {
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    const at = rowScope(flags.phase, entry);
     const { row, error: err } = ledger.withLock(d, stateDir, () => {
-      const r = ledger.buildCut(ledger.readLedger(d, stateDir), flags, now(), idOpts);
+      const r = ledger.buildCut(ledger.readLedger(d, stateDir), flags, now(), { ...idOpts, at });
       if (r.row) ledger.append(d, stateDir, r.row);
       return r;
     });
@@ -240,16 +286,47 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     return emit(row, `${row.id} reinstated${note}`);
   }
 
+  if (sub === 'attribute') {
+    // Append-only: places cuts in a milestone (and its workstream) after the fact.
+    if (!pos.length) return fail('usage: musk attribute <id>... --milestone <version> [--workstream <name>]');
+    if (!flags.milestone || flags.milestone === true) return fail('--milestone is required');
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    const { added, error: err } = ledger.withLock(d, stateDir, () => {
+      const rows = ledger.readLedger(d, stateDir);
+      const out = [];
+      for (const id of pos) {
+        const r = ledger.buildAttribute(rows, id, label(entry), entry.ws, now());
+        if (r.error) return { error: r.error };
+        out.push(r.row);
+      }
+      out.forEach((row) => ledger.append(d, stateDir, row));
+      return { added: out };
+    });
+    if (err) return fail(err);
+    const note = wtCommit(`attribute ${added.map((r) => r.id).join(' ')}`);
+    return emit(added, added.map((r) => `${r.id} -> ${r.ws ? `${r.ws} ` : ''}${r.milestone}`).join('\n') + note);
+  }
+
   if (sub === 'list') {
-    const phase = flags.phase !== undefined ? planning.normPhase(flags.phase) || String(flags.phase) : null;
+    const { phase, quick } = flags.phase !== undefined ? ledger.parsePhase(flags.phase) : {};
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    const want = entry ? label(entry) : null;
     const cuts = ledger.cuts(ledger.readLedger(d, stateDir))
+      .map((c) => { const p = place(c); return { ...c, ws: p.ws || null, milestone: p.milestone || null, ...(p.quick && !c.quick ? { quick: p.quick } : {}), ...(p.ambiguous ? { ambiguous: p.ambiguous } : {}) }; })
       .filter((c) => !phase || c.phase === phase)
-      .filter((c) => !flags.class || c.class === flags.class);
+      .filter((c) => !quick || c.quick === quick)
+      .filter((c) => !flags.class || c.class === flags.class)
+      .filter((c) => !want || c.milestone === want)
+      .filter((c) => wsFlag === undefined || c.ws === (wsFlag || null));
     return emit(cuts, textList(cuts));
   }
 
   if (sub === 'pass') {
-    const { row, error: err } = ledger.buildPass(flags, now());
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    const { row, error: err } = ledger.buildPass(flags, now(), rowScope(flags.phase, entry));
     if (err) return fail(err);
     ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, row));
     const note = wtCommit(`phase ${row.phase} pass`);
@@ -260,20 +337,21 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     // Safety net run at plan:pre: a phase whose discuss skipped the pass (discuss skipped, a
     // hand-driven workflow, an older ledger in a worktree) gets the pass text now.
     const phase = planning.normPhase(flags.phase);
-    const config = muskConfig(d, planDir, rootPlanDir);
+    const sc = scopeFor(phase);
+    const config = muskConfig(d, sc.dir, rootPlanDir);
     if (config.enabled === false) return emit({ phase, recorded: null, action: 'none' }, 'musk: disabled');
     if (!phase) return emit({ phase: flags.phase ?? null, recorded: null, action: 'none' }, `musk: no phase check for ${flags.phase ?? '(none)'}`);
     // The milestone pass is due here too: discuss is optional, and a project planned straight from
     // its roadmap would otherwise never get it (the verify:post reminder only reaches the user).
-    const ms = milestoneStatus(d, planDir, stateDir, rootPlanDir, root);
+    const ms = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root);
     // The host read this phase's requirement IDs before the planner started and hands the same
     // list to the plan checker and the coverage gate, so a requirement deferred from here would be
     // flagged as missing. At plan time this phase's requirement cuts are therefore proposals only.
-    const msLine = ms.pass_due ? `musk: the milestone pass never ran. Before anything else, invoke skill \`gsd-musk-roadmap\` with \`auto\`, but leave phase ${phase}'s own requirements in place (log their cuts with --status proposed), then continue below.\n` : '';
+    const msLine = ms.pass_due ? `musk: the milestone pass never ran. Before anything else, invoke skill \`gsd-musk-roadmap\` with \`auto ${phase}\`, but leave phase ${phase}'s own requirements in place (log their cuts with --status proposed), then continue below.\n` : '';
     const rows = ledger.readLedger(d, stateDir);
-    let evidence = ledger.passRecorded(rows, phase) ? 'ledger' : null;
+    let evidence = ledger.passRecorded(rows, phase, sc.ws || null, (r) => place(r).ws) ? 'ledger' : null;
     if (!evidence) {
-      const pd = planning.findPhaseDir(d, planDir, phase);
+      const pd = planning.findPhaseDir(d, sc.dir, phase);
       const ctxFile = pd && (() => { try { return d.fs.readdirSync(pd.dir).find((f) => /CONTEXT\.md$/.test(f)); } catch { return null; } })();
       if (ctxFile && /\bmusk\b/i.test(d.fs.readFileSync(path.join(pd.dir, ctxFile), 'utf8'))) evidence = 'context';
     }
@@ -292,13 +370,33 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'milestone-check') {
-    const r = milestoneStatus(d, planDir, stateDir, rootPlanDir, root);
+    // --milestone: a past (archived) or other milestone; --phase: the scope that owns the phase.
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    const sc = entry ? { ws: entry.ws, dir: entry.scope } : flags.phase !== undefined ? scopeFor(flags.phase) : { ws: P.ws, dir: planDir };
+    const r = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root, entry, sc.ws);
     return emit(r, Object.entries(r).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a}=${b}`).join(' ') : v}`).join('\n'));
   }
 
   if (sub === 'audit') {
     if (flags.phase === undefined) return fail('audit requires --phase N');
-    const r = auditPhase(d, planDir, flags.phase);
+    const ph = planning.normPhase(flags.phase);
+    const { entry, error: mErr } = milestoneEntry();
+    if (mErr) return fail(mErr);
+    // The phase dir: in --milestone's archive, else in the scope that owns the phase, else in the
+    // one milestone (live or archived) that holds it.
+    let at = null;
+    if (entry) {
+      if (!entry.dirs[ph]) return fail(`phase ${flags.phase} has no dir in milestone ${flags.milestone}`);
+      at = { dir: entry.dirs[ph], ws: entry.ws, milestone: label(entry) };
+    } else {
+      const sc = scopeFor(ph);
+      const own = ph && planning.findPhaseDir(d, sc.dir, ph);
+      const held = ph ? index().milestonesFor(ph).filter((m) => m.dirs[ph]) : [];
+      if (own) at = { dir: own.dir, ws: sc.ws };
+      else if (held.length === 1) at = { dir: held[0].dirs[ph], ws: held[0].ws, milestone: label(held[0]) };
+    }
+    const r = { ...auditPhase(d, planDir, flags.phase, { dir: at ? at.dir : null, root: rootPlanDir }), ...(at && at.ws ? { ws: at.ws } : {}), ...(at && at.milestone ? { milestone: at.milestone } : {}) };
     const text = [
       `phase ${r.phase}: ${r.plans} plans, ${r.total_tasks ?? '?'} tasks, ${r.waves} waves, quick_eligible=${r.quick_eligible}`,
       ...r.per_plan.map((p) => `  ${p.id} wave ${p.wave} tasks ${p.tasks} files ${p.files}`),
@@ -308,7 +406,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'calibrate') {
-    const c = cal.calibrate(d, P.mainRoot, { since: flags.since, planDir });
+    const c = cal.calibrate(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
     // --out writes elsewhere (e.g. a scratch dir) instead of the project's calibration.json.
     const file = flags.out ? path.resolve(flags.out) : cal.calibrationPath(stateDir);
     cal.writeCalibration(d, file, c);
@@ -324,21 +422,33 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   // may not carry flags, so that form was rejected by conforming hosts).
   if (sub === 'record') flags.record = true;
   let calibration = cal.readCalibration(d, stateDir);
+  const rows = ledger.readLedger(d, stateDir);
   if (flags.record) {
     // [inferred] verify:post refreshes calibration first so the snapshot measures the phase that
     // just finished; it costs CPU seconds, not model tokens.
-    calibration = cal.calibrate(d, P.mainRoot, { planDir });
+    calibration = cal.calibrate(d, P.mainRoot, { rootPlanDir, rows });
     cal.writeCalibration(d, cal.calibrationPath(stateDir), calibration);
   }
-  const rows = ledger.readLedger(d, stateDir);
-  const s = computeStats(d, rows, calibration, { phase: flags.phase });
+  const { entry, error: mErr } = milestoneEntry();
+  if (mErr) return fail(mErr);
+  const ph = flags.phase !== undefined ? planning.normPhase(flags.phase) : null;
+  // The phase's scope: --milestone's, else where the phase lives (verify:post runs without --ws).
+  const sc = entry ? { ws: entry.ws, dir: entry.scope, milestone: label(entry) } : ph ? phaseHome(ph) : { ws: P.ws, dir: planDir, milestone: null };
+  const opts = {
+    phase: flags.phase, place, keyOf,
+    key: ph ? scopes.key(sc.ws, ph) : undefined,
+    ...(entry ? { milestone: label(entry), ws: entry.ws || null, keys: new Set(entry.phases.map((p) => scopes.key(entry.ws, p))) } : {}),
+    ...(!entry && wsFlag !== undefined ? { ws: wsFlag || null } : {}),
+  };
+  const s = computeStats(d, rows, calibration, opts);
   if (flags.record) {
-    const snap = snapshotRow(s, s.phase ? auditPhase(d, planDir, s.phase) : null, calibration, now());
+    const where = { ws: sc.ws, milestone: sc.milestone || (ph ? null : index().current(sc.ws || null, null)) };
+    const snap = snapshotRow(s, s.phase ? auditPhase(d, sc.dir, s.phase) : null, calibration, now(), where);
     ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, snap));
     // The verify:post step runs this with --raw into the orchestrator's context on every phase,
     // so it prints one line whatever the output mode.
     const pending = ledger.cuts(rows).filter((c) => c.unreviewed).length;
-    const due = dueStep(d, planDir, s.phase, stateDir, rootPlanDir);
+    const due = dueStep(d, sc.dir, s.phase, stateDir, rootPlanDir);
     let line = `musk: net ${fmtQ(s.net)}` + (pending ? `; ${pending} inferred cut(s) unreviewed` : '');
     if (due) line += `. NEXT STEP for the user: ${due.skill} (${due.why}). List it in the next steps you show.`;
     else if (pending) line += ', reviewed by /gsd-musk-retro at milestone end';
