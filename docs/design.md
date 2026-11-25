@@ -72,6 +72,8 @@ Declared with types in `capability.json`; what each does is in the README's *Con
 
 **Location.** musk state (ledger, calibration, `MILESTONE-*`/`RETRO-*` markers) lives where GSD writes its own planning docs: the `.planning/musk/` of the checkout the command runs in. A linked git worktree (an isolated agent) with a checked-out `.planning/` writes its own ledger, and each ledger write there (`log`, `pass`, `confirm`, `reinstate`) is committed on the worktree's branch at once, since whoever merges and reaps the worktree never sweeps up uncommitted files; the rows reach the base branch with the plans they justify. Like gsd-tools, a worktree without `.planning/` falls back to the main checkout (the parent of `git rev-parse --git-common-dir`). Transcripts are always read for the main checkout. Before 0.5.6 a worktree wrote the main checkout's ledger, where the rows stayed uncommitted. Since each checkout holds its own state, commands of one run spread over two checkouts (a retro that ran `calibrate` in the main checkout and `confirm` in a worktree) read and commit different files. So `commit`, `record` and `calibrate` run from a linked worktree with its own `.planning/` also list musk files left uncommitted in the main checkout: JSON `foreign_dirty: {checkout, files}`, a text line (`record`: appended to its one line). Lock files are left out. It is advisory: musk never commits in another checkout. Planning reads (ROADMAP, STATE, phases, config) follow the checkout the command runs in and `GSD_WORKSTREAM` (`.planning/workstreams/<ws>/`, its config.json over the root one). A workstream ROADMAP.md that names one milestone and has no 🚧 marker owns all its phases.
 
+**Scopes** (`lib/scopes.cjs`). A project's planning scopes are the root `.planning/`, each live workstream and each archived one (`.planning/milestones/ws-<ws>-<YYYY-MM-DD>/`, phases under its `milestones/<v>-phases/`). All share the root `.planning/musk/`. gsd-core runs step hooks without `--ws`, and gsd-tools sets `GSD_WORKSTREAM` from `--ws` or a session pointer that may be stale. So a command given a phase (`record`, `phase-check`, `pass`, `log`, `audit`, `milestone-check --phase`) reads the scope that owns it: `GSD_WORKSTREAM`'s when that scope has the phase's dir under `phases/` or lists it in its ROADMAP.md (`### Phase N:` or a `Phase N:` bullet), else the one live scope that does, else `GSD_WORKSTREAM` or the root. A phase only an archive holds resolves to that archive. `.planning/.gsd-ws-arg` is `/gsd-new-milestone`'s scratch file and is never read. A milestone's phases: archived ones from `milestones/<v>-phases/` dirs, else from `<v>-ROADMAP.md`, less phases an earlier milestone of the scope holds (archived roadmaps are often cumulative); a live scope adds its current milestone. A root 🚧 line naming a live workstream's version is that workstream's milestone, not the root's.
+
 **Ids.** The main checkout's lock serialises writers, so its cut ids are `M-0007`. A worktree sees only its own branch's ledger, so its ids get a random suffix (`M-0007-3fa9c1`) and stay unique across parallel worktrees. `.planning/musk/.gitattributes` (written with the first row) declares `ledger.jsonl merge=union`, so branches that each appended rows merge without a conflict.
 
 - `.planning/musk/ledger.jsonl` — one JSON object per line, append-only. Rows:
@@ -80,9 +82,17 @@ Declared with types in `capability.json`; what each does is in the README's *Con
    "unit":"<unit>","ref":"REQ-12","reason":"no owner; inferred by researcher",
    "phase":"3","point":"discuss:pre","status":"applied|proposed|rejected","qty":1,"inferred":true}
   {"id":"M-0007","ts":"...","type":"reinstate","reason":"needed for export"}
+  {"id":"M-0007","ts":"...","type":"attribute","milestone":"v1.2","ws":"<ws>|null"}
   {"ts":"...","type":"pass","phase":"3","point":"discuss:pre|plan:pre"}
   {"ts":"...","type":"snapshot","phase":"3", ...measured + estimated numbers...}
   ```
+  `cut`, `pass` and `snapshot` rows carry `ws` (outside the root) and `milestone`
+  (the resolved scope's, when known). A quick-task cut has `phase: "quick"` and `quick: <id>`.
+  Older rows are placed when read: a recorded or `attribute`d milestone first; a quick cut by its
+  `quick/<id>-*` dir (the id from `quick`, else the `<id>: ` prefix of `ref`) in any scope, live
+  (that scope's current milestone) or archived (the archive's); otherwise the one milestone that
+  holds the phase number. Several such milestones make the row `ambiguous` until an `attribute`
+  row settles it.
   `unit` vocabulary:
   - scope: `milestone-phase`, `req`, `criterion`, `feature`
   - impl: `task`, `file`, `dep`, `flag`, `abstraction`, `layer`, `test`, `doc`
@@ -104,16 +114,17 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
 
 | Sub | Args | Effect |
 |---|---|---|
-| `log` | `--class --unit --ref --reason [--phase] [--point] [--status applied] [--qty 1] [--inferred]` | Append a cut row; print its id. Validates class/unit vocabulary. |
+| `log` | `--class --unit --ref --reason [--phase N\|quick:<id>] [--milestone] [--point] [--status applied] [--qty 1] [--inferred]` | Append a cut row with its `ws` and `milestone`; print its id. Validates class/unit vocabulary. |
 | `reinstate` | `<id> --reason` | Append a reinstate row. |
 | `confirm` | `<id>... [--reason]` | Append a confirm row per id: a cut applied without approval (`inferred`) is reviewed and kept. `list` shows `confirmed` and `unreviewed`; the ledger is never rewritten. |
-| `list` | `[--phase N] [--class C] [--json]` | Current state of cuts (reinstated ones marked). |
+| `attribute` | `<id>... --milestone vX.Y [--workstream W]` | Append an `attribute` row per id: the cut belongs to that milestone (and its workstream). All ids are checked first. |
+| `list` | `[--phase N\|quick[:<id>]] [--class C] [--milestone vX.Y] [--workstream W] [--json]` | Current state of cuts (reinstated ones marked), each placed with `ws`, `milestone` or `ambiguous`. |
 | `pass` | `--phase N [--point discuss:pre]` | Append a `pass` row: the per-phase pass ran for N. |
 | `phase-check` | `--phase N [--json]` | `recorded` when the ledger has a pass row for N (or, for older ledgers, a discuss:pre cut or lean-lane row), or N's CONTEXT.md mentions musk. Otherwise prints the plan-time pass (scope cuts proposed only) and the `pass` command to finish with. Non-numeric phase or `musk.enabled: false` → no-op. |
-| `milestone-check` | `[--json]` | `{milestone, phases, phases_started, first_of_milestone, marker, marker_exists, run, config}` — `config` holds the `musk.*` settings in effect (project over defaults), so skills never look them up separately. `run` is true when no phase of the current milestone has a CONTEXT.md or PLAN.md and the marker does not exist. |
-| `audit` | `--phase N [--json]` | Deterministic plan metrics for the phase: plans, tasks per plan, waves, files per plan, `merge_candidates` (same wave or linear chain, disjoint-or-overlapping files; a group's combined task count stays ≤ 3, except two plans of ≤ 2 tasks each, which the planner rule merges anyway), `total_tasks`, `quick_eligible` (total_tasks ≤ 3 and one plan's worth). |
+| `milestone-check` | `[--phase N] [--milestone vX.Y] [--json]` | `{milestone, phases, phases_started, first_of_milestone, marker, marker_exists, run, config}` — `config` holds the `musk.*` settings in effect (project over defaults), so skills never look them up separately. `run` is true when no phase of the current milestone has a CONTEXT.md or PLAN.md and the marker does not exist. `--phase`: the milestone of the scope that owns the phase; `--milestone`: that milestone, archived ones included (its `marker` slug names the retro file too). `ws` when the scope is a workstream. |
+| `audit` | `--phase N [--milestone vX.Y] [--json]` | Deterministic plan metrics for the phase: plans, tasks per plan, waves, files per plan, `merge_candidates` (same wave or linear chain, disjoint-or-overlapping files; a group's combined task count stays ≤ 3, except two plans of ≤ 2 tasks each, which the planner rule merges anyway), `total_tasks`, `quick_eligible` (total_tasks ≤ 3 and one plan's worth). |
 | `calibrate` | `[--since <ISO>] [--out <file>] [--json]` | Read Claude Code transcripts for this project only; write `calibration.json` and commit `.planning/musk/` like `commit` does (JSON `commit: {ok, reason}`; text notes only a failure). `--out` writes elsewhere and commits nothing. |
-| `stats` | `[--phase N] [--json] [--record]` | Report counts, add-back ratio, estimated gross savings (p25/p50/p75), pass cost, net. `--record` appends a `snapshot` row. |
+| `stats` | `[--phase N] [--milestone vX.Y] [--workstream W] [--json] [--record]` | Report counts, add-back ratio, estimated gross savings (p25/p50/p75), pass cost, net. `--milestone` sums that milestone's cuts and phase costs (`measured`) and counts cuts that may be its own but are `ambiguous`. `--record` appends a `snapshot` row. |
 | `record` | | The `verify:post` step: refresh calibration, append a `snapshot` row, commit `.planning/musk/`, print one line. Same as `stats --record` (manifest commands may not carry flags). |
 | `commit` | `[--message]` | The `execute:post` step (phase execution, `/gsd-quick --full`): commit `.planning/musk/` through `gsd-tools query commit`. Skips when the invoking checkout's effective `commit_docs` is `false` (workstream config over the root, as gsd-core merges them). Reports musk files left dirty in the main checkout (see Location). |
 
@@ -133,6 +144,18 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
 - Attribute subagent transcripts (`<session>/subagents/agent-<id>.jsonl`, linked from the
   parent's `Agent` tool_use / tool_result) to `subagent_type` and — by parsing the spawn prompt —
   to phase (`phases/<NN>-…`) and plan (`<NN>-<PP>-PLAN.md`).
+- One calibration covers every scope. Phase keys in `by_phase`: a bare `N` for a root phase, `<ws>:<N>`
+  for a workstream's (live or archived; `ws-<name>-<date>` is `<name>`); plan keys likewise. The
+  workstream comes from `--ws` in the command or `Skill` args, from a spawn prompt's
+  `.planning/workstreams/<ws>/` or `milestones/ws-<ws>-<date>/` path, or from a segment's
+  `gsd_run … --ws <ws>` call, and is inherited like the phase. A phase is valid only in that
+  workstream. Without one, a phase one scope owns goes to that scope; one several own keeps the bare
+  key and is counted in a note. An agent whose own description or prompt names a phase nobody has
+  is dropped, never given its parent's phase. `by_milestone` sums each milestone's phases:
+  `{version: {ws, phases, tokens_total, cache_read_total}}`.
+- A phase with no transcript data (Claude Code prunes old transcripts) takes its latest snapshot's
+  `measured` totals, marked `basis: "snapshot"`; a snapshot records only the phase's own transcript
+  totals, never a snapshot-derived figure.
 - Attribute main-session tokens to the GSD command in effect (`<command-name>/gsd-…` user
   messages or a `Skill` call), to catch orchestrator cost per phase. A musk run is bounded: it
   ends after its `musk commit` call (also one in an agent it spawned: the run ends when that agent
@@ -198,9 +221,11 @@ Net = gross − pass cost. Every number carries its `basis` (`harness` | `prior`
 
 ## Known limitations
 
-- **Workstream identity.** Pass rows match a phase by number and milestone markers by version or
-  name, without the workstream. Two workstreams that reuse a phase number or a milestone version
-  share them. Projects seen so far number phases across workstreams, so this has not happened.
+- **Workstream identity.** Milestone markers and retro files match by version or name, so two
+  workstreams that reuse a milestone version share them. A transcript that never names its
+  workstream, for a phase number several scopes have, stays under the bare number. Older ledger
+  rows for such a phase stay `ambiguous` until `musk attribute` places them; a root quick task
+  logged without a milestone is placed in the root's current milestone, if any.
 - **Roadmap formats.** Bracketed phase ids (`[DEMO.01] 01`) and requirement lists continued on the
   lines below `**Requirements**:` are not parsed. Such phases get no pass detection or phase
   attribution, and per-requirement prices use a smaller denominator.

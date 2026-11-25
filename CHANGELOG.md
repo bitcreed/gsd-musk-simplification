@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **Parallel workstreams.** musk treats the root `.planning/`, each live workstream and each
+  archived one (`.planning/milestones/ws-<name>-<date>/`) as scopes of one project:
+  - Archived workstream milestones are visible: calibrate attributes their tokens, `audit` finds
+    their plans, `stats` maps their phases.
+  - Hooks act on the scope that owns the phase. gsd-core runs `musk record` and the other step
+    hooks without `--ws`, so `GSD_WORKSTREAM` could come from a stale pointer and a snapshot
+    measured nothing, or a workstream milestone never got its milestone pass or retro reminder.
+    `discuss:pre` now runs `milestone-check --phase <N>`.
+  - `--milestone <version>` on `milestone-check`, `stats`, `list` and `audit` reaches a past
+    milestone; the retro uses it. `list` and `stats` also filter by `--workstream`.
+  - One calibration covers every scope. Workstream phases are keyed `<ws>:<N>` in `by_phase` (root
+    phases keep the bare number), plans likewise, and `by_milestone` sums each milestone.
+  - Transcripts name their workstream through `--ws` in command and `Skill` args, workstream paths
+    in spawn prompts, and `gsd_run … --ws` calls. An agent naming a phase the project does not have
+    is dropped; it used to take its parent's phase, which charged a whole other workstream's
+    planners to a phase its driver's prompt mentioned.
+- **Ledger rows carry `ws` and `milestone`.** Older rows are placed by phase when one milestone
+  holds it; the rest show as `ambiguous`. New `musk attribute <id>... --milestone <version>`
+  settles them (an append-only `attribute` row).
+- **Quick-task cuts know their task.** The planner logs `--phase quick:<id>`; a cut is placed in
+  the scope and milestone whose `quick/<id>-*` dir holds it (older rows: the `<id>: ` prefix of
+  `ref`).
+- **Measured costs outlive transcripts.** A phase whose transcripts Claude Code pruned keeps the
+  cost its latest snapshot measured (`basis: "snapshot"`).
+
 ## 0.5.11 (2026-11-24)
 
 - **Honors `CLAUDE_CONFIG_DIR`.** With Claude Code's config moved out of `~/.claude`, `stats`,

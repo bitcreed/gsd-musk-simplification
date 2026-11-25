@@ -15,7 +15,7 @@ missing question, **should this exist, and at what size?**, and asks it wherever
 | Implementation & plans | every `plan:pre` (also `/gsd-quick` and each `/gsd-quick-batch` item, gsd-core ≥ 1.21.0) | tasks, flags, layers, shims, docs, tests nobody asked for; fewest plans (≤3 tasks → one plan) |
 | Process | `/gsd-musk-retro` at milestone end | gates and steps that cost tokens and never caught anything |
 
-Every cut goes into `.planning/musk/ledger.jsonl`, and every phase's pass leaves a `pass` row, cuts or not. A phase that reaches planning with no pass row (discuss skipped, or a hand-driven discuss that missed the hook) gets the pass at `plan:pre`. The ledger lives beside GSD's own planning docs: a command run in a linked git worktree (an isolated subagent) writes the worktree's ledger and commits it on the worktree's branch, so the rows merge with the plans they belong to. Planning reads follow the active workstream. `gsd_run musk stats` prices the cuts from
+Every cut goes into `.planning/musk/ledger.jsonl`, and every phase's pass leaves a `pass` row, cuts or not. A phase that reaches planning with no pass row (discuss skipped, or a hand-driven discuss that missed the hook) gets the pass at `plan:pre`. The ledger lives beside GSD's own planning docs: a command run in a linked git worktree (an isolated subagent) writes the worktree's ledger and commits it on the worktree's branch, so the rows merge with the plans they belong to. Planning reads follow the active workstream; a command for a phase (the hooks run without `--ws`) reads the workstream that owns that phase. Parallel workstreams share one ledger, and each row records its workstream and milestone. `gsd_run musk stats` prices the cuts from
 **your own measured token usage** (Claude Code transcripts of this project) and subtracts the
 pass's own cost. Transcripts of Claude Code worktrees under the project count too.
 
@@ -171,11 +171,16 @@ At the start of a milestone, the milestone pass runs by itself.
 
 ```bash
 gsd_run musk calibrate          # measure this project's token costs from transcripts
-gsd_run musk stats [--phase N]  # cuts, add-back ratio, gross / pass cost / net (p25–p75)
-gsd_run musk list               # the ledger
+gsd_run musk stats [--phase N] [--milestone vX.Y]  # cuts, add-back ratio, gross / pass cost / net (p25–p75)
+gsd_run musk list [--milestone vX.Y] [--workstream W]  # the ledger
 gsd_run musk reinstate M-0007 --reason "needed for export"
 gsd_run musk confirm M-0003 M-0004 --reason "reviewed at retro"   # keep cuts applied without your approval
+gsd_run musk attribute M-0005 --milestone v1.2   # place an older cut whose phase number two milestones share
 ```
+
+`--milestone` also reaches an archived milestone, workstream ones included
+(`.planning/milestones/ws-<name>-<date>/`): `milestone-check`, `stats` and `audit --phase N` take it.
+gsd-tools consumes `--ws` itself, so through `gsd_run` name a workstream with `--workstream`.
 
 Each price carries a `basis`:
 - `harness`: measured in this project, with at least 5 samples.
