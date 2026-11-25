@@ -42,9 +42,9 @@ test('calibrate: subagents attributed to phase/plan (meta, tool_result link, dis
 });
 
 test('attribute: description beats prompt; unique PLAN path gives plan', () => {
-  assert.deepEqual(attribute('Execute plan 04 of phase 11', 'phases/09-x'), { phase: '11', plan: '11-04', quick: null });
-  assert.deepEqual(attribute('Execute plan 07.1-03', ''), { phase: '7.1', plan: '7.1-03', quick: null });
-  assert.deepEqual(attribute('Plan it', 'see 01-01-PLAN.md and 01-02-PLAN.md'), { phase: null, plan: null, quick: null });
+  assert.deepEqual(attribute('Execute plan 04 of phase 11', 'phases/09-x'), { phase: '11', plan: '11-04', quick: null, ws: null });
+  assert.deepEqual(attribute('Execute plan 07.1-03', ''), { phase: '7.1', plan: '7.1-03', quick: null, ws: null });
+  assert.deepEqual(attribute('Plan it', 'see 01-01-PLAN.md and 01-02-PLAN.md'), { phase: null, plan: null, quick: null, ws: null });
   assert.equal(attribute('Quick task: tidy', 'Run .planning/quick/260901-abc-tidy').quick, '260901-abc');
 });
 

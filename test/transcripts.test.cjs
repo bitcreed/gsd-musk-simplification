@@ -506,3 +506,31 @@ test('quick-batch: a run whose items cannot be identified adds no sample; /gsd-q
   assert.equal(c.by_agent_type['orchestrator:/gsd-quick-batch'].tokens_total, 100);
   assert.equal(c.by_phase['2'], undefined);
 });
+
+// An agent's own phase, when the project does not know it, is dropped, never replaced by its
+// parent's: a driver agent whose prompt mentions another session's "Phase 5" spawned planners for
+// phases this planning tree does not have, and all their tokens landed in phase 5.
+test('an agent naming an unknown phase is dropped, not charged to the phase its parent mentions', () => {
+  const p = project();
+  fs.writeFileSync(path.join(p.cwd, '.planning', 'ROADMAP.md'), '### Phase 5: Here\n');
+  p.write(path.join(p.dir, 's1.jsonl'), [
+    asst(10, [tool('Agent', { subagent_type: 'general-purpose', description: 'Drive the other phases', prompt: 'Another session runs Phase 5 here. Plan phases 40-41.' }, 'toolu_d')]),
+    result('toolu_d', 'done', 'd'),
+  ]);
+  const sub = (id, meta, lines) => {
+    p.write(path.join(p.dir, 's1', 'subagents', `agent-${id}.jsonl`), lines);
+    fs.writeFileSync(path.join(p.dir, 's1', 'subagents', `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  sub('d', { agentType: 'general-purpose', description: 'Drive the other phases' }, [
+    { type: 'user', timestamp: ts(), message: { role: 'user', content: 'Another session runs Phase 5 here. Plan phases 40-41.' } },
+    asst(100, [tool('Agent', { subagent_type: 'gsd-planner', description: 'Plan Phase 41', prompt: 'plan' }, 'toolu_p')]),
+    result('toolu_p', 'done', 'p'),
+  ]);
+  sub('p', { agentType: 'gsd-planner', description: 'Plan Phase 41', parentAgentId: 'd' }, [
+    { type: 'user', timestamp: ts(), message: { role: 'user', content: 'plan' } },
+    asst(7000),
+  ]);
+  const c = calibrate(p.deps, p.cwd);
+  assert.equal(c.by_phase['5'].tokens_total, 100, 'only the driver itself, which named phase 5');
+  assert.equal(c.totals.attributed_to_phase, 100);
+});
