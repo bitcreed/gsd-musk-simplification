@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-11-25)
 
 - **Parallel workstreams.** musk treats the root `.planning/`, each live workstream and each
   archived one (`.planning/milestones/ws-<name>-<date>/`) as scopes of one project:
