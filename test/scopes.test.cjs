@@ -239,3 +239,23 @@ test('prompts name the quick id and the phase for the milestone check', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'capability.json'), 'utf8'));
   assert.ok(manifest.commands[0].subcommands.includes('attribute'));
 });
+
+test('real-world-stats: workstream phases, plans and phase dirs count like calibrate', () => {
+  const { analyse, render, rawSamples } = require('../scripts/real-world-stats.cjs');
+  const ctx = withTranscripts(setup('multi'));
+  const c = run(ctx, ['calibrate']);
+  const [p] = analyse([ctx.cwd], { fs, homedir: () => ctx.home, env: {}, now: () => new Date('2026-10-06T00:00:00Z') });
+  // Executed phases are alpha:5 (planned at the root of the session, executed via its workstream
+  // path) and gamma:6 (an archived workstream milestone): both only a workstream knows.
+  assert.equal(c.samples.per_phase, 2);
+  assert.deepEqual(p.t.phase.slice().sort((a, b) => a - b), [4200, 8000]);
+  assert.deepEqual(p.t.points.map((x) => x.y).sort((a, b) => a - b), [4000, 8000], 'workstream plans have task counts');
+  assert.equal(p.t.phaseTotal, c.totals.attributed_to_phase);
+  // Phase dirs in every scope: root 1-4, alpha 5 and 7, beta 7 and 8, gamma 3 and 6.
+  assert.equal(p.nPhases, 10);
+  assert.equal(p.shape.length, 10);
+  const [raw] = rawSamples([p]);
+  assert.deepEqual(raw.phase, p.t.phase, '--samples emits the raw samples');
+  assert.deepEqual(raw.points, p.t.points);
+  assert.match(render([p]), /\| \*\*Pooled\*\* \| – \(n=2\) \| – \(n=2\) \|/);
+});

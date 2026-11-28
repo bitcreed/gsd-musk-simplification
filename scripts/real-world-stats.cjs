@@ -2,19 +2,21 @@
 'use strict';
 
 // Regenerates the numbers in docs/stats.md from real GSD projects (read-only).
-//   node scripts/real-world-stats.cjs <project-dir>... [--json]
+//   node scripts/real-world-stats.cjs <project-dir>... [--json | --samples]
+// --samples prints each project's raw per-unit samples (JSON) for pooling across runs.
 // Output is anonymised: projects are labelled by letter, language and phase count, never by path.
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const planning = require('../lib/planning.cjs');
-const { scan, transcriptDirs } = require('../lib/transcripts.cjs');
+const { scopes, key: phaseKey } = require('../lib/scopes.cjs');
+const { readLedger } = require('../lib/ledger.cjs');
 const { mergeCandidates } = require('../lib/audit.cjs');
-const { quantile, summary, fit } = require('../lib/calibrate.cjs');
+const { quantile, summary, fit, fitPrices, samples } = require('../lib/calibrate.cjs');
 const { effectivePrices, priceCut } = require('../lib/pricing.cjs');
 
-const deps = { fs, homedir: os.homedir, env: process.env, now: () => new Date() };
+const DEPS = { fs, homedir: os.homedir, env: process.env, now: () => new Date() };
 const LEAN_MAX = 3;
 
 const MARKERS = [['pubspec.yaml', 'Dart'], ['Cargo.toml', 'Rust'], ['build.gradle', 'Kotlin'], ['build.gradle.kts', 'Kotlin'],
@@ -22,63 +24,57 @@ const MARKERS = [['pubspec.yaml', 'Dart'], ['Cargo.toml', 'Rust'], ['build.gradl
   ['package.json', 'JavaScript'], ['extension.js', 'JavaScript']];
 // Build marker in the project root, then one level down, then the conventional parent dir name (a
 // project that is only planned has no build file yet).
-function language(dir) {
-  const find = (d) => (MARKERS.find(([f]) => fs.existsSync(path.join(d, f))) || [])[1];
-  const subs = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules');
+function language(deps, dir) {
+  const find = (d) => (MARKERS.find(([f]) => deps.fs.existsSync(path.join(d, f))) || [])[1];
+  const subs = deps.fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules');
   const byParent = { flutter: 'Dart', python: 'Python', rust: 'Rust', kotlin: 'Kotlin', web: 'TypeScript' };
   return find(dir) || subs.map((e) => find(path.join(dir, e.name))).find(Boolean) || byParent[path.basename(path.dirname(dir))] || 'other';
 }
 
-function countFiles(dir) {
+function countFiles(deps, dir) {
   let n = 0;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) n += e.isDirectory() ? countFiles(path.join(dir, e.name)) : 1;
+  for (const e of deps.fs.readdirSync(dir, { withFileTypes: true })) n += e.isDirectory() ? countFiles(deps, path.join(dir, e.name)) : 1;
   return n;
 }
 
-// Ceremony shape from every phase dir (current and archived), including duplicate phase numbers.
-function shape(planDir) {
+// Ceremony shape from every phase dir of every scope (the root, live and archived workstreams,
+// current and archived milestones), including duplicate phase numbers.
+function shape(deps, planDir) {
   const phases = [];
-  for (const d of planning.phaseDirs(deps, planDir)) {
-    const plans = fs.readdirSync(d.dir).filter((f) => /-PLAN\.md$/.test(f)).sort()
-      .map((f) => planning.parsePlan(deps, path.join(d.dir, f))).filter(Boolean);
-    const known = plans.every((p) => Number.isFinite(p.tasks));
-    const total = known ? plans.reduce((s, p) => s + p.tasks, 0) : null;
-    phases.push({ plans: plans.length, tasks: plans.map((p) => p.tasks), total, files: countFiles(d.dir), merge: plans.length ? mergeCandidates(plans) : [] });
+  for (const s of scopes(deps, planDir)) {
+    for (const d of planning.phaseDirs(deps, s.dir)) {
+      const plans = deps.fs.readdirSync(d.dir).filter((f) => /-PLAN\.md$/.test(f)).sort()
+        .map((f) => planning.parsePlan(deps, path.join(d.dir, f))).filter(Boolean);
+      const known = plans.every((p) => Number.isFinite(p.tasks));
+      const total = known ? plans.reduce((sum, p) => sum + p.tasks, 0) : null;
+      phases.push({ key: phaseKey(s.ws, d.phase), plans: plans.length, tasks: plans.map((p) => p.tasks), total, files: countFiles(deps, d.dir), merge: plans.length ? mergeCandidates(plans) : [] });
+    }
   }
   return phases;
 }
 
-// Token samples from this project's transcripts, attributed by lib/transcripts.cjs.
-function tokens(dir, planDir) {
-  const scanned = scan(deps, transcriptDirs(deps, dir), { known: planning.knownPhases(deps, planDir), project: path.resolve(dir) });
-  if (!scanned || !scanned.records.length) return null;
-  const recs = scanned.records;
-  const byBucket = {}; const byPhase = {}; const phaseCR = {}; const byQuick = {}; const quickCR = {}; const perPlan = {}; const planCR = {};
-  const executed = new Set();
-  let total = 0; let cr = 0; let attributed = 0; let lo = null; let hi = null;
-  for (const r of recs) {
+// Token samples from this project's transcripts, attributed exactly as `musk calibrate` does
+// (lib/calibrate.cjs samples(): every scope, ledger snapshots for pruned phases).
+function tokens(deps, dir, planDir) {
+  const s = samples(deps, dir, { rootPlanDir: planDir, rows: readLedger(deps, planDir) });
+  if (!s.scanned || !s.scanned.records.length) return null;
+  const byBucket = {};
+  let total = 0; let cr = 0; let attributed = 0; let phaseTotal = 0; let lo = null; let hi = null;
+  for (const r of s.scanned.records) {
     total += r.tokens; cr += r.cache_read;
     byBucket[r.bucket] = (byBucket[r.bucket] || 0) + r.tokens;
     if (r.phase || r.quick) attributed += r.tokens;
-    if (r.phase) { byPhase[r.phase] = (byPhase[r.phase] || 0) + r.tokens; phaseCR[r.phase] = (phaseCR[r.phase] || 0) + r.cache_read; }
-    if (r.quick) { byQuick[r.quick] = (byQuick[r.quick] || 0) + r.tokens; quickCR[r.quick] = (quickCR[r.quick] || 0) + r.cache_read; }
-    if (r.agentType === 'gsd-executor') {
-      if (r.phase) executed.add(r.phase);
-      if (r.plan) { perPlan[r.plan] = (perPlan[r.plan] || 0) + r.tokens; planCR[r.plan] = (planCR[r.plan] || 0) + r.cache_read; }
-    }
+    if (r.phase) phaseTotal += r.tokens;
     if (r.ts) { if (!lo || r.ts < lo) lo = r.ts; if (!hi || r.ts > hi) hi = r.ts; }
   }
-  const idx = planning.planIndex(deps, planDir);
-  const reqs = planning.reqsByPhase(deps, planDir);
-  const plans = Object.keys(perPlan).filter((k) => idx[k] && idx[k].tasks > 0);
-  const ph = [...executed];
+  const quick = Object.values(s.quick);
   return {
-    total, cache_read: cr, attributed, phaseTotal: Object.values(byPhase).reduce((s, v) => s + v, 0), from: lo, to: hi, byBucket,
-    task: plans.map((k) => perPlan[k] / idx[k].tasks), task_cr: plans.map((k) => planCR[k] / idx[k].tasks),
-    points: plans.map((k) => ({ x: idx[k].tasks, y: perPlan[k] })),
-    phase: ph.map((p) => byPhase[p]), phase_cr: ph.map((p) => phaseCR[p]),
-    quick: Object.values(byQuick), quick_cr: Object.values(quickCR),
-    req: ph.filter((p) => reqs[p] && reqs[p].length).map((p) => byPhase[p] / reqs[p].length),
+    total, cache_read: cr, attributed, phaseTotal, from: lo, to: hi, byBucket,
+    task: s.points.map((p) => p.y / p.x), task_cr: s.points.map((p) => p.cache_read / p.x),
+    points: s.points.map(({ x, y }) => ({ x, y })),
+    phase: s.phases.map((p) => p.tokens), phase_cr: s.phases.map((p) => p.cache_read),
+    quick: quick.map((e) => e.tokens), quick_cr: quick.map((e) => e.cache_read),
+    req: s.perReq,
   };
 }
 
@@ -89,11 +85,11 @@ const q = (vals) => { const s = summary(vals); return s ? `${tok(s.p25)} / **${t
 const med = (vals) => (vals.length ? tok(quantile(vals.slice().sort((a, b) => a - b), 0.5)) : '–');
 const cat = (list, k) => list.flatMap((p) => (p.t ? p.t[k] : []));
 
-function analyse(dirs) {
+function analyse(dirs, deps = DEPS) {
   const projects = dirs.map((dir) => {
     const planDir = path.join(dir, '.planning');
-    const sh = shape(planDir);
-    return { lang: language(dir), nPhases: new Set(planning.phaseDirs(deps, planDir).map((d) => d.phase)).size, shape: sh, t: tokens(dir, planDir) };
+    const sh = shape(deps, planDir);
+    return { lang: language(deps, dir), nPhases: new Set(sh.map((x) => x.key)).size, shape: sh, t: tokens(deps, dir, planDir) };
   }).sort((a, b) => b.nPhases - a.nPhases || (b.t ? b.t.total : 0) - (a.t ? a.t.total : 0));
   projects.forEach((p, i) => { p.label = `${String.fromCharCode(65 + i)} (${p.lang}, ${p.nPhases} phase${p.nPhases === 1 ? '' : 's'})`; });
   return projects;
@@ -107,11 +103,16 @@ function render(projects) {
   const metric = (p, k) => (p.t ? p.t[k] : cat(withT, k));
 
   out.push('### Cost per unit (headline tokens, p25 / **p50** / p75)', '');
-  row(['Project', 'Executed task', 'Phase', 'Quick task', 'Requirement', 'Fit r² (exec ~ tasks)']);
-  row(['---', '---', '---', '---', '---', '---']);
+  row(['Project', 'Executed task', 'Phase', 'Quick task', 'Requirement', 'Per-plan overhead (fit)', 'Per task (fit)', 'Fit r² (exec ~ tasks)']);
+  row(['---', '---', '---', '---', '---', '---', '---', '---']);
   for (const p of all) {
-    const f = fit(metric(p, 'points'));
-    row([p.label, q(metric(p, 'task')), q(metric(p, 'phase')), q(metric(p, 'quick')), q(metric(p, 'req')), f ? `${f.r2} (n=${f.n})` : '–']);
+    // The fit columns are calibrate's per_plan_overhead and per_task (null when the fit's
+    // intercept or slope is not positive); r² is shown from 2 plans, the prices from MIN_SAMPLES.
+    const pts = metric(p, 'points');
+    const f = fit(pts);
+    const fp = fitPrices(pts);
+    const fq = (v) => (v ? `${tok(v.p25)} / **${tok(v.p50)}** / ${tok(v.p75)}` : '–');
+    row([p.label, q(metric(p, 'task')), q(metric(p, 'phase')), q(metric(p, 'quick')), q(metric(p, 'req')), fq(fp.per_plan_overhead), fq(fp.per_task), f ? `${f.r2} (n=${f.n}, a=${tok(f.a)}, b=${tok(f.b)})` : '–']);
   }
   out.push('', '### Cache reads (p50, reported separately)', '');
   row(['Project', 'Total tokens', 'Total cache read', 'Task', 'Phase', 'Quick task', 'Attributed to a phase/quick', 'Date range']);
@@ -171,7 +172,9 @@ function render(projects) {
     ['1', '2', '3', '4', '5', '6+'].map((k) => `${k} task${k === '1' ? '' : 's'}: ${hist[k] || 0} (${pct(hist[k] || 0, pooled.tasks.length)})`).join(', ') + '.');
 
   // Illustrative estimate: musk pricing over the audited shape, priced with pooled measured prices.
-  const cal = { prices: { per_phase: summary(cat(withT, 'phase')), per_quick_task: summary(cat(withT, 'quick')), per_task: summary(cat(withT, 'task')), per_req: summary(cat(withT, 'req')), per_plan_overhead: null } };
+  // Priced as `calibrate` would price the pooled samples: fit-derived per_task and overhead.
+  const pooledFit = fitPrices(cat(withT, 'points'));
+  const cal = { prices: { per_phase: summary(cat(withT, 'phase')), per_quick_task: summary(cat(withT, 'quick')), per_task: pooledFit.per_task, per_req: summary(cat(withT, 'req')), per_plan_overhead: pooledFit.per_plan_overhead } };
   const prices = effectivePrices(cal);
   const nLean = pooled.lean.length;
   const leanSet = new Set(pooled.lean);
@@ -195,13 +198,25 @@ function render(projects) {
 if (require.main === module) {
   const args = process.argv.slice(2);
   const dirs = args.filter((a) => !a.startsWith('--')).map((d) => path.resolve(d));
-  if (!dirs.length) { process.stderr.write('usage: real-world-stats.cjs <project-dir>... [--json]\n'); process.exit(1); }
+  if (!dirs.length) { process.stderr.write('usage: real-world-stats.cjs <project-dir>... [--json | --samples]\n'); process.exit(1); }
   const projects = analyse(dirs);
-  if (args.includes('--json')) {
+  if (args.includes('--samples')) {
+    process.stdout.write(JSON.stringify(rawSamples(projects), null, 2) + '\n');
+  } else if (args.includes('--json')) {
     process.stdout.write(JSON.stringify(projects.map(({ label, shape: s, t }) => ({ label, shape: s, tokens: t && { ...t, points: undefined } })), null, 2) + '\n');
   } else {
     process.stdout.write(render(projects) + '\n');
   }
 }
 
-module.exports = { analyse, render };
+// Raw per-unit samples per project, to pool with other runs (pooled quantiles are taken over the
+// concatenated samples, never over project medians). `points` are executor tokens per plan (y)
+// against its task count (x), the input of the least-squares fit.
+function rawSamples(projects) {
+  return projects.filter((p) => p.t).map(({ label, t }) => ({
+    label, task: t.task, phase: t.phase, quick: t.quick, req: t.req, points: t.points,
+    task_cache_read: t.task_cr, phase_cache_read: t.phase_cr, quick_cache_read: t.quick_cr,
+  }));
+}
+
+module.exports = { analyse, render, rawSamples };
