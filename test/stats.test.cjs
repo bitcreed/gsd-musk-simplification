@@ -5,19 +5,24 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setup, run } = require('./helpers.cjs');
-const { priceCut, effectivePrices, PRIORS: P } = require('../lib/pricing.cjs');
+const { priceCut, effectivePrices, PRIORS: P, FAST_COST, CRITERION_SHARE } = require('../lib/pricing.cjs');
+
+test('priors: the 2026-11-27 refresh (docs/stats.md)', () => {
+  assert.deepEqual(P, { per_task: 95000, per_plan_overhead: 150000, per_phase: 4000000, per_quick_task: 450000, per_req: 600000 });
+  assert.deepEqual([FAST_COST, CRITERION_SHARE], [45000, 0.06]);
+});
 
 test('pricing table', () => {
   const p = effectivePrices(null); // priors
   assert.equal(priceCut({ unit: 'flag', qty: 2 }, p).p50, 2 * P.per_task);
-  assert.equal(priceCut({ unit: 'criterion' }, p).p50, Math.round(P.per_phase * 0.08));
+  assert.equal(priceCut({ unit: 'criterion' }, p).p50, Math.round(P.per_phase * 0.06));
   assert.equal(priceCut({ unit: 'feature', point: 'plan:pre' }, p).p50, P.per_task);
   assert.equal(priceCut({ unit: 'feature', point: 'discuss:pre' }, p).p50, P.per_req);
   assert.equal(priceCut({ unit: 'milestone-phase' }, p).p50, P.per_phase);
   assert.equal(priceCut({ unit: 'phase-merge' }, p).p50, P.per_phase * 0.35);
   assert.equal(priceCut({ unit: 'plan-merge' }, p).p50, P.per_plan_overhead);
   assert.equal(priceCut({ unit: 'reroute-quick' }, p).p50, P.per_phase - P.per_quick_task);
-  assert.equal(priceCut({ unit: 'reroute-fast' }, p).p50, P.per_phase - 20000);
+  assert.equal(priceCut({ unit: 'reroute-fast' }, p).p50, P.per_phase - 45000);
   assert.equal(priceCut({ unit: 'step-skip' }, p), null);
   assert.equal(priceCut({ unit: 'task' }, p).basis, 'prior');
 });
@@ -56,6 +61,23 @@ test('stats: reinstated cut is subtracted from gross', () => {
   assert.equal(s.reinstated_value.p50, P.per_task);
   assert.equal(s.gross.p50, P.per_task);
   assert.equal(s.add_back_ratio, 0.5);
+});
+
+test('stats: rows logged under older priors still read; cuts are repriced, snapshots kept as recorded', () => {
+  const ctx = setup('proj');
+  const old = [
+    { id: 'M-0001', ts: '2026-11-01T00:00:00Z', type: 'cut', class: 'ceremony', unit: 'plan-merge', ref: 'a+b', reason: 'r', phase: '3', status: 'applied', qty: 1 },
+    { id: 'M-0002', ts: '2026-11-01T00:00:00Z', type: 'cut', class: 'scope', unit: 'criterion', ref: 'c', reason: 'r', phase: '3', status: 'applied', qty: 1 },
+    { ts: '2026-11-02T00:00:00Z', type: 'snapshot', phase: '3', measured: { plans: 2, tasks: 4, tokens: null, cache_read: null, basis: 'none' },
+      estimated: { cuts_applied: 2, reinstated: 0, add_back_ratio: 0, gross: { p25: 620000, p50: 620000, p75: 620000, basis: 'prior' }, pass_cost: 0, net: { p25: 620000, p50: 620000, p75: 620000, basis: 'prior' } } },
+  ];
+  const file = path.join(ctx.cwd, '.planning/musk/ledger.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = old.map((r) => JSON.stringify(r) + '\n').join('');
+  fs.writeFileSync(file, text);
+  const s = run(ctx, ['stats', '--phase', '3']);
+  assert.equal(s.gross.p50, P.per_plan_overhead + Math.round(P.per_phase * CRITERION_SHARE), 'priced at the current priors');
+  assert.equal(fs.readFileSync(file, 'utf8'), text, 'reading never rewrites the ledger');
 });
 
 test('stats --record refreshes calibration and appends a snapshot row', () => {

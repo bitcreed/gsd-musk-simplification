@@ -192,8 +192,11 @@ How it was built: `musk calibrate --out <scratch> --json` in each project (it wr
 the `--out` file) for agent shares, unit prices and the fit, and `scripts/real-world-stats.cjs` for
 the ceremony shape. Pooled quantiles are over the concatenated samples, which `calibrate` does not
 print, so they were read from a scratch copy that also emits them. The script's own unit-price
-table is not used: it attributes phases without workstream scopes, and on R1 it finds 1 executed
-phase where `calibrate` finds 31.
+table was not used: up to 0.6.0 it attributed phases without workstream scopes, and on R1 it
+found 1 executed phase where `calibrate` finds 31. Since 0.6.1 the script attributes through
+`calibrate`'s own code (`samples()` in `lib/calibrate.cjs`) and reproduces the pooled unit-price
+row below exactly, fit columns included; `--samples` prints the raw per-unit samples for pooling.
+Its ceremony shape and cache reads also missed workstream phases; they are corrected below.
 
 ### Where the tokens go (share of all 641M)
 
@@ -255,15 +258,20 @@ plan's executor tokens (p50 234k) into the intercept. Even so, 60k sits at or be
 every project but one, and the 157k pooled figure is 2.6× it (0.8×–4.5× across the eight
 projects with a fit).
 
-**Cache reads (p50):** 3.66M per executed task, 124M per phase and 12.8M per quick task, from the
-script (so without R1's workstream phases).
+**Cache reads (p50):** 3.63M per executed task, 120M per phase and 13.2M per quick task (the 0.6.1
+script, re-run 2026-11-28; the 0.6.0 script, without R1's workstream phases, gave 3.66M, 124M and
+12.8M).
 
 ### Ceremony shape (`audit` logic, 18 projects with planned phases)
 
-279 phases, p50 5 plans per phase and 3 tasks per plan. 44% of plans have 1–2 tasks, 5% of phases
-are lean-eligible (≤3 tasks), and 51% of phases have merge candidates under v0.5.9's wider rule
-(see Method). Files per phase dir p25/p50/p75: 12 / 18 / 26. Plan sizes (n=1817 plans): 1 task
-3%, 2 tasks 41%, 3 tasks 53%, 4 tasks 2%, 5 tasks 1%, 6+ tasks under 1%.
+317 phases, p50 5 plans per phase and 3 tasks per plan. 43% of plans have 1–2 tasks, 5% of phases
+are lean-eligible (≤3 tasks), and 49% of phases have merge candidates under v0.5.9's wider rule
+(see Method). Files per phase dir p25/p50/p75: 12 / 18 / 26. Plan sizes (n=2013 plans): 1 task
+2%, 2 tasks 41%, 3 tasks 54%, 4 tasks 2%, 5 tasks 1%, 6+ tasks under 1%.
+
+Corrected with the 0.6.1 script on 2026-11-28. The 0.6.0 script read only root and archived
+milestone phase dirs, not workstream ones, and counted 279 phases and 1817 plans (44%, 5% and 51%
+in the ratios above); the estimate below uses those counts.
 
 ### Illustrative estimate, refreshed (NOT measured)
 
@@ -282,7 +290,26 @@ undervalues each `plan-merge` cut about 2.6× (0.8–4.5× by project); merges n
 lane, though part of that is the wider merge rule. The lean-lane price still holds: researcher
 3.4% plus pattern mapper 0.9% over 82.5% GSD-attributed is 5.2%.
 
+With the corrected shape (317 phases, 15 lean-eligible, 243 surplus plans in merge groups) at the
+fitted 157k the range is about **3.4–7.3%** of a 1.22G baseline (lean lane 2.9M or reroute 50.6M,
+plus 243 × 157k = 38.2M of merges).
+
 Not refreshed: musk's own savings (*In use*); they need a new `/gsd-musk-retro` pass per project.
+
+### Priors adopted in 0.6.1
+
+`lib/pricing.cjs` now prices uncalibrated units with this refresh, rounded: per_phase 7M → **4M**
+(pooled p50 3.85M, n=97), per_req 1M → **600k** (614k, n=92), per_task 110k → **95k** (95k,
+n=434), per_plan_overhead 60k → **150k** (fit 157k; 7 of the 8 projects with a fit are above 60k,
+but the fit is weak, r² 0.03), `criterion` share 0.08 → **0.06** (5 criteria per phase × the
+executor's 31% of GSD tokens, 40% before) and `reroute-fast` per_phase − 20k → **− 45k** (the
+`/gsd-fast` orchestrator averages 44k per run, n=13). per_quick_task stays 450k (472k measured,
+within 5%), and the lean-lane share stays 5% (5.2%).
+
+Savings estimated after 0.6.1 are not comparable with earlier ones: prior-priced cuts are repriced
+whenever `stats` runs, so a milestone's gross falls (a dropped phase is worth 4M, not 7M), and the
+`estimated` block of every snapshot row already in a ledger keeps the prices of its day. Ledger rows
+are append-only and are not regenerated; compare a project's savings only across one price set.
 
 ## Method and caveats
 
@@ -311,7 +338,7 @@ Not refreshed: musk's own savings (*In use*); they need a new `/gsd-musk-retro` 
 - **Plan overhead is not separable.** The least-squares fit `executor = a + b·tasks` has r² from
   0.01 to 0.59 (pooled 0.14), and two projects give a negative intercept. Task count explains
   little of executor cost, so per-plan overhead cannot be split from per-task cost in this data.
-  The estimate therefore uses the 60k prior. The refresh fits the same model per project (r² 0.001
+  The estimate therefore uses the 60k prior (0.6.1 raises the prior to 150k from the refresh). The refresh fits the same model per project (r² 0.001
   to 0.29) and reads its intercept as an overhead, with that warning attached.
 - **Lean-eligible** = the phase's plans total ≤3 tasks. This uses the same rule as
   `audit.quick_eligible`, applied to every phase dir with plans. Merge candidates use `audit`'s

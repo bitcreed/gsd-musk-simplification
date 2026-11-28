@@ -185,9 +185,15 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
   `per_task`, `per_plan_overhead` (least-squares fit of executor tokens = a + b·tasks),
   `per_phase` (all attributed tokens of a phase), `per_quick_task`, `per_req`
   (per_phase / reqs in phase), each as `{p25,p50,p75,n}`.
-- Priors (used when a price is `null`, always labelled `basis: "prior"`; rounded pooled p50s from 14 real GSD projects, see [stats.md](stats.md)): per_task 110k,
-  per_plan_overhead 60k (not separable in real data yet), per_phase 7M, per_quick_task 450k, per_req 1M. These are rough
-  and exist only so a fresh project shows an order of magnitude.
+- Priors (used when a price is `null`, always labelled `basis: "prior"`; rounded pooled p50s from
+  the 2026-11-27 refresh in [stats.md](stats.md), 16 projects with transcripts): per_task 95k,
+  per_plan_overhead 150k, per_phase 4M, per_quick_task 450k, per_req 600k. per_plan_overhead is
+  the weakest: it is the intercept side of a fit with r² 0.03, where task count barely varies, so
+  it cannot really separate plan cost from task cost (pooled 157k; 7 of the 8 projects with a fit
+  are above the 60k it replaced). These are rough and exist only so a fresh project shows an
+  order of magnitude. Up to 0.6.0 they were 110k, 60k, 7M, 450k and 1M (August–September data,
+  with `criterion` at 0.08 and `reroute-fast` at − 20k); savings estimated since 0.6.1 are not
+  comparable with earlier ones.
 
 ### Pricing a cut
 
@@ -196,12 +202,12 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
 | `task`, `test`, `doc`, `file`, `flag`, `abstraction`, `layer`, `dep` | `per_task × qty` (a file/flag/layer/dep counted as one task's worth unless the row gives `qty`) |
 | `req`, `feature` (scope) | `per_req × qty` |
 | `feature` logged at `plan:pre` | `per_task × qty`: a left-out feature is about a task of work |
-| `criterion` | `per_phase × 0.08 × qty`: median 5 criteria per phase × executors' ~40% share; the phase's fixed ceremony stays |
+| `criterion` | `per_phase × 0.06 × qty`: one of a median 5 criteria per phase × the executor's 31% share of GSD tokens; the phase's fixed ceremony stays |
 | `milestone-phase`, `phase-merge` | `per_phase × qty` (phase-merge saves one phase's overhead: use `per_phase × 0.35`) |
 | `plan-merge` | `per_plan_overhead × qty` |
-| `lean-lane` | `per_phase` × 0.05 (the researcher and pattern mapper it skips: (3% + 1%) / 82% GSD-attributed, [stats.md](stats.md); older `reroute-quick` rows with reason `lean` are priced the same) |
+| `lean-lane` | `per_phase` × 0.05 (the researcher and pattern mapper it skips: (3.4% + 0.9%) / 82.5% GSD-attributed, [stats.md](stats.md); older `reroute-quick` rows with reason `lean` are priced the same) |
 | `reroute-quick` | `per_phase` p25/p50/p75 − `per_quick_task` p75/p50/p25 (floor 0, so the range stays ordered) |
-| `reroute-fast` | `per_phase` − 20k |
+| `reroute-fast` | `per_phase` − 45k (a `/gsd-fast` run's orchestrator: 44k, n=13) |
 | `step-skip` | `null` (reported as a count) |
 
 Only `status: applied` and not-reinstated cuts count toward savings; proposed cuts are shown
