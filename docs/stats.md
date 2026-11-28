@@ -2,8 +2,10 @@
 
 Measured on one developer's GSD projects. The first sections describe **plain GSD** before musk:
 14 projects (12 with Claude Code transcripts), 2026-08-20 to 2026-09-29, labelled A–N. *In use*
-measures musk itself on 12 projects, labelled P1–P12; the two label sets are independent.
-Labels carry no project details on purpose.
+measures musk itself on 12 projects, labelled P1–P12. *Refresh, 2026-11-27* re-measures spend over
+the transcripts present then (mostly the last 30 days), labelled R1–R16. The three label sets are
+independent: R1 is not A or P1. Labels carry no project details on purpose. For current agent
+shares and unit prices, read the refresh; the August–September tables below are kept as measured.
 
 Regenerate: `node scripts/real-world-stats.cjs <project-dir>...` (read-only, zero deps, uses `lib/`).
 
@@ -103,7 +105,7 @@ and verifies. The upper row prices a real reroute to `/gsd-quick`, which needs c
 0.5.5, `lib/pricing.cjs` prices a lean phase at 5% of `per_phase`: the researcher (3%) and pattern
 mapper (1%) it skips, over the 82% of tokens GSD attributes ((3% + 1%) / 82% ≈ 4.9%). The larger
 lever is in the measured structure, not in this estimate. 60% of GSD tokens are non-executor,
-and planning costs 14% on its own, before any scope is cut. Scope cuts (a deleted requirement
+and planning costs 14% on its own, before any scope is cut (69% and 19% in the refresh below). Scope cuts (a deleted requirement
 ≈ 1.04M, a deleted phase ≈ 6.87M) are not estimated here; the next section measures them in use.
 
 ## In use, weeks 1–5 (2026-09-29 to 2026-11-03)
@@ -176,6 +178,112 @@ The first two are now on the planner's never-cut list (v0.4.5).
   that check. 0.5.3 renamed it `musk record`. A core milestone hook (CORE-SEAMS #4) would still
   make the retro reminder independent of phase verification.
 
+## Refresh, 2026-11-27: spend over the transcripts present then
+
+Re-measured on musk v0.6.0 over 20 GSD projects, 16 with Claude Code transcripts (R1–R16, ranked
+by spend; the 4 without count only toward the ceremony shape). Records run from 2026-09-17 to
+2026-11-28 UTC; 580M of the headline tokens (90%) are from the last 30 days. **641M headline
+tokens, 20.9G cache reads** (33×). The August–September tables above are not rewritten: they came
+from other transcripts, which Claude Code has since deleted. A second Claude Code account on this
+machine holds another 86M headline tokens for six of these projects; `calibrate` reads one config
+dir (`$CLAUDE_CONFIG_DIR`), so they are not counted.
+
+How it was built: `musk calibrate --out <scratch> --json` in each project (it writes only
+the `--out` file) for agent shares, unit prices and the fit, and `scripts/real-world-stats.cjs` for
+the ceremony shape. Pooled quantiles are over the concatenated samples, which `calibrate` does not
+print, so they were read from a scratch copy that also emits them. The script's own unit-price
+table is not used: it attributes phases without workstream scopes, and on R1 it finds 1 executed
+phase where `calibrate` finds 31.
+
+### Where the tokens go (share of all 641M)
+
+| Bucket | Share | Aug–Sep | Avg per run |
+| --- | --- | --- | --- |
+| `gsd-executor` | **25.9%** | 33% | 213k |
+| `gsd-planner` | **19.4%** | 14% | 309k |
+| `general-purpose` (non-GSD) | 12.2% | 13% | 65k |
+| `main` (outside any GSD command) | 5.0% | 4% | |
+| `orchestrator:/gsd-quick` | 3.9% | 5% | 92k |
+| `orchestrator:/gsd-execute-phase` | 3.9% | 2% | 154k |
+| `gsd-code-reviewer` | 3.5% | 3% | 178k |
+| `gsd-phase-researcher` | 3.4% | 3% | 391k |
+| `gsd-verifier` | 3.1% | 3% | 127k |
+| `orchestrator:/gsd-code-review` | 2.0% | ≤1% | 86k |
+| `orchestrator:/gsd-plan-phase` | 1.7% | 2% | 126k |
+| `gsd-plan-checker` | 1.6% | 2% | 82k |
+| `gsd-code-fixer` | 1.4% | 2% | 183k |
+| `orchestrator:/gsd-discuss-phase` | 1.2% | 1% | 113k |
+| `gsd-debugger` | 1.1% | ≤1% | 344k |
+| `gsd-security-auditor`, `orchestrator:/gsd-progress`, `gsd-pattern-mapper`, `orchestrator:/gsd-secure-phase` | 0.9% each | 2%, 2%, 1%, ≤1% | |
+| other (39 buckets, each ≤0.7%) | 7.2% | | |
+
+GSD-attributed buckets hold 529M tokens, 82.5% of the total (82% before). **Executor: 31% of GSD
+tokens (40% before). Ceremony share: 69% (60% before)**, the same upper bound as above; counting
+the `/gsd-quick` and `/gsd-fast` orchestrators and `gsd-code-fixer` as work gives about 62% (50%
+before). The planner now costs three quarters of what the executor does (0.42 before), at 309k
+per run. Per project, the executor takes 20–45% of GSD tokens and the planner 16–28% (the eight
+projects with at least 5 executed plans).
+
+### Cost per unit (p25 / **p50** / p75, n)
+
+| Project | Executed task | Phase | Quick task | Requirement | Per-plan overhead (fit) | Per task (fit) | Fit r² |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Pooled** | 73k / **95k** / 120k (n=434) | 2.50M / **3.85M** / 5.43M (n=97) | 324k / **472k** / 628k (n=325) | 325k / **614k** / 1.13M (n=92) | 103k / **157k** / 222k (n=434) | 3k / **25k** / 51k | 0.033 |
+| R1 | 69k / **96k** / 138k (n=97) | 2.07M / **3.70M** / 5.06M (n=31) | 396k / **497k** / 612k (n=114) | 433k / **748k** / 1.14M (n=31) | 138k / **186k** / 272k | **10k** | 0.011 |
+| R2 | 78k / **95k** / 119k (n=156) | 2.58M / **3.54M** / 5.67M (n=22) | 206k / **343k** / 502k (n=20) | 356k / **551k** / 845k (n=22) | 120k / **175k** / 231k | **22k** | 0.027 |
+| R3 | 61k / **83k** / 117k (n=58) | 3.33M / **4.56M** / 4.93M (n=10) | 404k / **494k** / 761k (n=23) | 215k / **718k** / 1.13M (n=9) | 55k / **98k** / 187k | **32k** | 0.039 |
+| R4 | 80k / **90k** / 124k (n=35) | 2.73M / **5.07M** / 5.61M (n=9) | 313k / **428k** / 573k (n=72) | 100k / **506k** / 546k (n=5) | 234k / **267k** / 327k¹ | –¹ | 0.001 |
+| R5 | 77k / **103k** / 126k (n=58) | 3.91M / **5.67M** / 7.78M (n=8) | 281k / **441k** / 675k (n=28) | 658k / **1.27M** / 2.46M (n=8) | 43k / **99k** / 172k | **47k** | 0.067 |
+| R6 | 71k / **90k** / 104k (n=5) | 1.49M / **2.53M** / 3.70M (n=8) | 298k / **526k** / 918k (n=41) | 299k / **412k** / 685k (n=8) | 213k / **256k** / 271k¹ | –¹ | 0.015 |
+| R7 | 78k / **97k** / 105k (n=15) | 4.15M / **4.46M** / 4.47M (n=5) | – (n=4) | 493k / **497k** / 829k (n=5) | 0k / **50k** / 73k | **85k** | 0.29 |
+| R8 | – (n=0) | – (n=2) | 99k / **248k** / 380k (n=14) | – (n=2) | – | – | – |
+| R9 | 80k / **103k** / 110k (n=10) | – (n=1) | – (n=0) | – (n=1) | 59k / **89k** / 144k | **53k** | 0.293 |
+| R10 | – (n=0) | – (n=1) | 206k / **551k** / 673k (n=6) | – (n=1) | – | – | – |
+
+R11–R16 (each under 3M) have fewer than 5 samples in every column; they count toward the pooled
+figures. *Executed task*, *phase*, *quick task* and *requirement* are the units defined under
+Method. The fit columns come from `calibrate`'s least-squares fit `executor = a + b·tasks` per
+plan: *per-plan overhead* is each plan's executor tokens minus `b·tasks`, *per task* is
+`(executor − a) ÷ tasks`; the pooled row fits all 434 plans at once (a = 172k, b = 31k).
+
+¹ The fit's slope is ≤ 0, so `calibrate` leaves `per_task` null and the overhead is the plan's
+whole executor cost.
+
+**Read the fit with care.** r² is at most 0.29, and 98% of executed plans have 2 or 3 tasks, so
+task count barely varies and the fit cannot tell plan cost from task cost: it puts most of a
+plan's executor tokens (p50 234k) into the intercept. Even so, 60k sits at or below the p50 of
+every project but one, and the 157k pooled figure is 2.6× it (0.8×–4.5× across the eight
+projects with a fit).
+
+**Cache reads (p50):** 3.66M per executed task, 124M per phase and 12.8M per quick task, from the
+script (so without R1's workstream phases).
+
+### Ceremony shape (`audit` logic, 18 projects with planned phases)
+
+279 phases, p50 5 plans per phase and 3 tasks per plan. 44% of plans have 1–2 tasks, 5% of phases
+are lean-eligible (≤3 tasks), and 51% of phases have merge candidates under v0.5.9's wider rule
+(see Method). Files per phase dir p25/p50/p75: 12 / 18 / 26. Plan sizes (n=1817 plans): 1 task
+3%, 2 tasks 41%, 3 tasks 53%, 4 tasks 2%, 5 tasks 1%, 6+ tasks under 1%.
+
+### Illustrative estimate, refreshed (NOT measured)
+
+Same arithmetic as above with the pooled refresh prices (`lib/pricing.cjs`).
+
+| Cut | Arithmetic | p50 |
+| --- | --- | --- |
+| 15 lean-eligible phases → `reroute-quick` | 15 × (3.85M − 472k); p25/p75 28.1M / 76.6M | 50.7M |
+| 218 surplus plans in merge groups (non-lean phases) → `plan-merge` at the 60k prior | 218 × 60k | 13.1M |
+| the same at the pooled fit | 218 × 157k; p25/p75 22.5M / 48.4M | 34.2M |
+| Lean lane as built (`lean-lane`, 5% of a phase) | 15 × 5% × 3.85M | 2.9M |
+
+Against 279 phases × 3.85M = 1.07G: about **1.5–5.9%** at the 60k prior and **3.5–7.9%** at the
+fitted overhead (lower bound: lean lane plus merges; upper: reroute plus merges). The prior
+undervalues each `plan-merge` cut about 2.6× (0.8–4.5× by project); merges now outweigh the lean
+lane, though part of that is the wider merge rule. The lean-lane price still holds: researcher
+3.4% plus pattern mapper 0.9% over 82.5% GSD-attributed is 5.2%.
+
+Not refreshed: musk's own savings (*In use*); they need a new `/gsd-musk-retro` pass per project.
+
 ## Method and caveats
 
 - **Transcripts:** `~/.claude/projects/<slug>/<session>.jsonl` plus `<session>/subagents/agent-*.jsonl`
@@ -196,16 +304,19 @@ The first two are now on the planner's never-cut list (v0.4.5).
   executor run. *Requirement* = phase ÷ requirement IDs on its ROADMAP line. *Quick task* =
   tokens attributed to one quick-task id. Plans archived or renamed out of `.planning` are
   excluded. Since 0.5.7 each `/gsd-quick-batch` item is a quick task too, carrying an even share
-  of its batch's orchestration ([design.md](design.md)); the numbers here predate that.
+  of its batch's orchestration ([design.md](design.md)); the August–September numbers predate
+  that, the refresh includes it.
 - **n-threshold:** a quantile is shown only when n ≥ 5 (`MIN_SAMPLES`). Pooled quantiles are
   taken over the concatenated samples, not over project medians.
 - **Plan overhead is not separable.** The least-squares fit `executor = a + b·tasks` has r² from
   0.01 to 0.59 (pooled 0.14), and two projects give a negative intercept. Task count explains
   little of executor cost, so per-plan overhead cannot be split from per-task cost in this data.
-  The estimate therefore uses the 60k prior.
+  The estimate therefore uses the 60k prior. The refresh fits the same model per project (r² 0.001
+  to 0.29) and reads its intercept as an overhead, with that warning attached.
 - **Lean-eligible** = the phase's plans total ≤3 tasks. This uses the same rule as
   `audit.quick_eligible`, applied to every phase dir with plans. Merge candidates use `audit`'s
-  rule (combined ≤3 tasks, same wave or linear chain). Artifact count = all files under the
-  phase dir, recursively.
+  rule (combined ≤3 tasks, same wave or linear chain); since v0.5.9 two plans of 1–2 tasks each
+  are a candidate too, so the refresh's merge-candidate share is not comparable with the 10%
+  above. Artifact count = all files under the phase dir, recursively.
 - Anonymised: projects are labelled by letter, language and phase count (all phase dirs,
   including archived and unplanned ones).
