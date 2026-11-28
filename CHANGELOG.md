@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 (2026-11-28)
+
+- **Priors recalibrated from the 2026-11-27 refresh** ([docs/stats.md](docs/stats.md)). Uncalibrated
+  prices are now per_phase 4M (was 7M), per_req 600k (1M), per_task 95k (110k) and
+  per_plan_overhead 150k (60k; a weak fit, see [docs/design.md](docs/design.md)). A cut criterion
+  is 6% of a phase (8%): executors now take 31% of GSD tokens, not 40%. `reroute-fast` is
+  per_phase − 45k (was − 20k), what a `/gsd-fast` orchestrator costs. per_quick_task stays 450k.
+  **Savings estimated from 0.6.1 on are not comparable with earlier ones:** `stats` reprices
+  prior-priced cuts on every run, while snapshot rows already in a ledger keep the estimate of
+  their day. The ledger is not regenerated, and older rows read as before.
+- **`scripts/real-world-stats.cjs` attributes workstream phases.** It used root-only phase lists,
+  plan indexes and phase dirs, so on a project working in workstreams it found 1 executed phase
+  where `calibrate` found 31, and its ceremony shape missed every workstream phase dir. It now
+  takes its samples from `calibrate`'s own attribution (`samples()` in `lib/calibrate.cjs`) and
+  reads every scope; `calibrate`'s output is unchanged. The unit-price table gains `calibrate`'s
+  fit columns (per-plan overhead, per task), and `--samples` prints each project's raw per-unit
+  samples for pooling across runs.
+
 ## 0.6.0 (2026-11-25)
 
 - **Parallel workstreams.** musk treats the root `.planning/`, each live workstream and each
