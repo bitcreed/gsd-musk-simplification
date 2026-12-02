@@ -96,7 +96,7 @@ installed, and it tells you when a manual step is due. Nothing else asks for you
 
 ```bash
 node ~/.claude/gsd-core/bin/gsd-tools.cjs capability install \
-  https://github.com/bitcreed/gsd-musk-simplification.git#v0.6.1 --scope global
+  https://github.com/bitcreed/gsd-musk-simplification.git#v0.6.2 --scope global
 node ~/.claude/gsd-core/bin/gsd-tools.cjs capability set musk --on --runtime claude   # stage the skills now
 ```
 

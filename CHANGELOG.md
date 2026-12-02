@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.2 (2026-12-01)
+
+- **Sessions started in a parent folder count.** A coordinator started in a workspace root (`/ws`)
+  that works on the project (`/ws/app`) through subagents is filed under `/ws`'s transcript dir,
+  so `calibrate`, `stats` and `scripts/real-world-stats.cjs` found none of it. They now also read
+  the dirs of the project's ancestors, up to but not including `$HOME`, after the project's own
+  and worktree dirs. From such a session they take only the project's share: main-file messages
+  whose own line's `cwd` is in the project, and subagents with a line whose `cwd` is in the
+  project, a spawn prompt or description naming the project's absolute path (a whole path:
+  `/ws/app` never matches `/ws/app2`), or a kept subagent as their spawner. The coordinator's
+  other work and unrelated subagents are skipped, and a session already read from the project's
+  own dirs is not counted again. `calibration.json` reports `ancestor_transcript_sessions`. The
+  project's own and worktree dirs are read as before.
+
 ## 0.6.1 (2026-11-28)
 
 - **Priors recalibrated from the 2026-11-27 refresh** ([docs/stats.md](docs/stats.md)). Uncalibrated
