@@ -135,7 +135,14 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
   worktrees under it (`<slug>--claude-worktrees-*`), which Claude Code files separately. The slug
   is lossy (`/a/.claude/worktrees/x` and `/a--claude-worktrees-x` share it), so a session counts
   only when its recorded `cwd` is in the project (own dir) or under `<project>/.claude/worktrees/`
-  (worktree dirs). Other runtimes →
+  (worktree dirs). Then the dirs of the project's ancestors, up to but not including `$HOME`: a
+  coordinator session started in a workspace root (`/ws`) that works on the project (`/ws/app`)
+  through subagents is filed under `/ws`'s slug. From such a session only the main file's lines
+  whose own `cwd` is in the project count, plus the subagents with a line whose `cwd` is in the
+  project, a spawn prompt or description naming the project's absolute path as a whole path
+  (`/ws/app` never matches `/ws/app2`), or a kept subagent as their spawner. Nothing else in the
+  session counts; a session id already read from the project's own dirs is not read again.
+  `calibration.json` reports `ancestor_transcript_sessions`. Other runtimes →
   `calibration.json` with `basis: "none"`, stats fall back to priors.
 - Tokens per assistant message = `input_tokens + cache_creation_input_tokens + output_tokens`;
   `cache_read_input_tokens` reported separately (it is cheap, never mixed into the headline).
