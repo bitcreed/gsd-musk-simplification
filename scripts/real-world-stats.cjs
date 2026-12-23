@@ -118,7 +118,10 @@ function render(projects) {
   row(['Project', 'Total tokens', 'Total cache read', 'Task', 'Phase', 'Quick task', 'Attributed to a phase/quick', 'Date range']);
   row(['---', '---', '---', '---', '---', '---', '---', '---']);
   const sum = (k) => withT.reduce((s, p) => s + p.t[k], 0);
-  const range = (list) => `${list.map((p) => p.t.from).sort()[0].slice(0, 10)} – ${list.map((p) => p.t.to).sort().pop().slice(0, 10)}`;
+  const range = (list) => {
+    const days = list.flatMap((p) => [p.t.from, p.t.to]).filter(Boolean).sort();
+    return days.length ? `${days[0].slice(0, 10)} – ${days.at(-1).slice(0, 10)}` : '–';
+  };
   for (const p of all) {
     const t = p.t || { total: sum('total'), cache_read: sum('cache_read'), attributed: sum('attributed') };
     row([p.label, tok(t.total), tok(t.cache_read), med(metric(p, 'task_cr')), med(metric(p, 'phase_cr')), med(metric(p, 'quick_cr')), pct(t.attributed, t.total), range(p.t ? [p] : withT)]);
@@ -185,7 +188,7 @@ function render(projects) {
   const base = prices.per_phase.p50 * nPh;
   const saved = reroute.p50 + merge.p50;
   const prep = (buckets['gsd-phase-researcher'] || 0) + (buckets['gsd-pattern-mapper'] || 0);
-  const low = nLean * (prep / sum('phaseTotal')) * prices.per_phase.p50;
+  const low = nLean * (prep / (sum('phaseTotal') || 1)) * prices.per_phase.p50;
   out.push('', '### Illustrative estimate (not measured)', '',
     `- Prices (pooled): per_phase p50 ${tok(prices.per_phase.p50)} (${prices.per_phase.basis}), per_quick_task p50 ${tok(prices.per_quick_task.p50)} (${prices.per_quick_task.basis}), per_plan_overhead ${tok(prices.per_plan_overhead.p50)} (${prices.per_plan_overhead.basis}).`,
     `- Lean-eligible phases: ${nLean} × reroute-quick (per_phase − per_quick_task) = ${tok(reroute.p25)} / **${tok(reroute.p50)}** / ${tok(reroute.p75)} (p25/p50/p75).`,

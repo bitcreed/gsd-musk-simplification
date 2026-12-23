@@ -258,3 +258,12 @@ test('real-world-stats: workstream phases, plans and phase dirs count like calib
   assert.deepEqual(raw.points, p.t.points);
   assert.match(render([p]), /\| \*\*Pooled\*\* \| – \(n=2\) \| – \(n=2\) \|/);
 });
+
+test('real-world-stats: projects without transcripts still get their ceremony shape', () => {
+  const { analyse, render } = require('../scripts/real-world-stats.cjs');
+  const ctx = setup('multi');
+  const deps = { fs, homedir: () => ctx.home, env: {}, now: () => new Date('2026-10-06T00:00:00Z') };
+  const text = render(analyse([ctx.cwd], deps));
+  assert.match(text, /### Ceremony shape/);
+  assert.doesNotMatch(text, /NaN|undefined|Infinity/);
+});
