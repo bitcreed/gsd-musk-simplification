@@ -61,7 +61,7 @@
     "musk.milestone_pass": {
       "type": "boolean",
       "default": true,
-      "description": "Run the one-shot milestone subtraction (musk-roadmap) at the first discuss of a milestone, before any phase has context or plans."
+      "description": "Run the one-shot milestone subtraction (musk-roadmap) at the first discuss or plan of a milestone, while phases that have not started remain to trim."
     }
   },
   "commands": [

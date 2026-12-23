@@ -36,30 +36,31 @@ before planning, before executing.
 
 **2. Deletion is the cheapest optimisation there is.** A requirement cut before discuss costs
 nothing, while the same requirement built costs its share of a whole phase: discuss, research,
-plans, checks, execution, verification, review and UAT. Measured across 14 real GSD projects
-(699M tokens, [docs/stats.md](docs/stats.md)), the medians are:
+plans, checks, execution, verification, review and UAT. Measured on 2026-11-27 across 16 real GSD
+projects (641M tokens, [docs/stats.md](docs/stats.md#refresh-2026-11-27-spend-over-the-transcripts-present-then)), the medians are:
 
 | Unit | Median cost |
 |---|---|
-| Executed task | 112k tokens |
-| Requirement | 1.04M |
-| Phase | 6.9M |
+| Executed task | 95k tokens |
+| Requirement | 614k |
+| Phase | 3.85M |
 
 The pass costs about **1,000 tokens** of injected text per phase. So one deleted task pays for about
-a hundred phases of it, and one deferred requirement pays for about a thousand.
+a hundred phases of it, and one deferred requirement pays for about six hundred.
 
 **3. Ceremony is a fixed cost that doesn't scale down.** In the same data:
-- Executors, the agents that write the code, spend only **40%** of GSD's tokens. The other 60% is
+- Executors, the agents that write the code, spend only **31%** of GSD's tokens. The other 69% is
   orchestration, planning, research, checking and verification. That is an upper bound, and not
   all of it is waste.
-- **40% of plans carry only 1–2 tasks**, yet each one still pays for its own executor spawn,
+- **43% of plans carry only 1–2 tasks**, yet each one still pays for its own executor spawn,
   SUMMARY, state updates and commit.
-- A median phase directory holds **14 artifacts**. Musk's
+- A median phase directory holds **18 artifacts**. Musk's
 **lean lane** gives small phases the flow they deserve: no questioning, no researcher or pattern mapper, one plan.
-The planner rules stop 1-task plans from being written at all. Honest sizing: only about 7% of
+The planner rules stop 1-task plans from being written at all. Honest sizing: only about 5% of
 real phases are small enough for the lean lane. As built, it saves about 5% of a small phase's
-tokens, so ceremony savings come to roughly 0.4% of total tokens. Rerouting small phases to
-`/gsd-quick` outright would be worth up to 7%, but needs core seam #3 (see
+tokens, roughly 0.2% of all phase tokens; with the merged plans, ceremony savings come to an
+estimated 3.4%. Rerouting small phases to `/gsd-quick` outright would raise that to about 7%, but
+needs core seam #3 (see
 [docs/stats.md](docs/stats.md) for the arithmetic). The bigger lever is point 2, cutting
 scope before it's built. That can't be estimated from history; the ledger will measure it.
 
@@ -135,7 +136,7 @@ are committed with `.planning/`, so they are published wherever you push that.
 | `musk.enabled` | `true` | installing is the opt-in; set `false` per project to opt out |
 | `musk.scope_cuts` | `defer` | `defer`: apply reversibly without asking (the item moves to v2/backlog, gets a `[deferred]` decision, and is marked inferred). `propose`: log only. `ask`: ask per batch. |
 | `musk.lean_lane` | `true` | small phases skip gray-area questioning and research, and get one plan |
-| `musk.milestone_pass` | `true` | run the milestone pass automatically at the first discuss of a milestone |
+| `musk.milestone_pass` | `true` | run the milestone pass automatically at the first discuss or plan of a milestone, while unstarted phases remain |
 
 The pass never cuts:
 - threat or security mitigations
@@ -179,6 +180,7 @@ gsd_run musk list [--milestone vX.Y] [--workstream W]  # the ledger
 gsd_run musk reinstate M-0007 --reason "needed for export"
 gsd_run musk confirm M-0003 M-0004 --reason "reviewed at retro"   # keep cuts applied without your approval
 gsd_run musk attribute M-0005 --milestone v1.2   # place an older cut whose phase number two milestones share
+gsd_run musk help               # every subcommand with its arguments
 ```
 
 `--milestone` also reaches an archived milestone, workstream ones included
