@@ -105,3 +105,9 @@ test('milestone-check: bold current-milestone line lists phases; a roadmap witho
   assert.deepEqual(r.phases, ['1', '2', '3', '4', '5', '6']); // roadmap phases plus the fixture's phase dirs
   assert.match(r.marker, /MILESTONE-tool\.md$/);
 });
+
+test('frontmatter: trailing YAML comments are not part of the value', () => {
+  const fm = parseFrontmatter(['---', 'wave: 1  # same wave as 02', 'depends_on: []  # none', 'requirements: # filled by the planner', '  - R-1 # first', '  - "R #2"',
+    'files_modified: [a#b.md, "c # d"] # two', "title: it's fine # really", 'estimate: # guess', '  tasks: 3 # or 4', 'empty: "" # x', '---', ''].join('\n'));
+  assert.deepEqual(fm, { wave: 1, depends_on: [], requirements: ['R-1', 'R #2'], files_modified: ['a#b.md', 'c # d'], title: "it's fine", estimate: { tasks: 3 }, empty: '' });
+});
