@@ -496,9 +496,12 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   };
   const s = computeStats(d, rows, calibration, opts);
   if (flags.record) {
-    const where = { ws: sc.ws, milestone: sc.milestone || (ph ? null : index().current(sc.ws || null, null)) };
-    const snap = snapshotRow(s, s.phase ? auditPhase(d, sc.dir, s.phase) : null, fresh, now(), where);
-    ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, snap));
+    // A snapshot keeps one phase's cost. verify:post also runs from milestone-level commands, which
+    // have no phase, and STATE.md's current one can be another: without a phase there is no row.
+    if (ph) {
+      const snap = snapshotRow(s, auditPhase(d, sc.dir, ph), fresh, now(), { ws: sc.ws, milestone: sc.milestone });
+      ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, snap));
+    }
     // The verify:post step runs this with --raw into the orchestrator's context on every phase,
     // so it prints one line whatever the output mode.
     const pending = ledger.cuts(rows).filter((c) => c.unreviewed).length;
@@ -506,9 +509,10 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     let line = `musk: net ${fmtQ(s.net)}` + (pending ? `; ${pending} inferred cut(s) unreviewed` : '');
     if (due) line += `. NEXT STEP for the user: ${due.skill} (${due.why}). List it in the next steps you show.`;
     else if (pending) line += ', reviewed by /gsd-musk-retro at milestone end';
+    if (!ph) line += '; no phase given, so no snapshot: pass --phase <N>';
     if (kept) line += `; ${KEPT}`;
     // verify:post: commit this phase's measurements with the rest of the phase's docs.
-    const c = commitMusk(d, P, `docs(musk): phase ${s.phase || '?'} measurements`);
+    const c = commitMusk(d, P, ph ? `docs(musk): phase ${ph} measurements` : 'docs(musk): calibration');
     if (!c.ok) line += ` (musk files not committed: ${verdictText(c)})`;
     const f = paths.foreignDirty(d, P);
     if (f) line += `; uncommitted musk files in ${f.checkout} (${f.files.length}): commit them from that checkout`;

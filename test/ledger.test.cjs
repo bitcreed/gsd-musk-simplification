@@ -359,3 +359,18 @@ test('a failed commit names its cause everywhere a verdict is printed', () => {
   assert.match(run(ctx, ['calibrate'], { json: false, deps }), /\(musk files not committed: failed: hook says no\)/);
   assert.match(run(ctx, ['record', '--phase', '3'], { json: false, deps }), /\(musk files not committed: failed: hook says no\)\n$/);
 });
+
+test('record without a phase refreshes the calibration and appends no empty snapshot', () => {
+  for (const extra of [[], ['--phase', ''], ['--phase', 'quick']]) {
+    const ctx = setup('proj');
+    run(ctx, cut());
+    const file = path.join(ctx.cwd, '.planning/musk/ledger.jsonl');
+    const before = fs.readFileSync(file, 'utf8');
+    const line = run(ctx, ['record', ...extra], { json: false });
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.equal(line.trim().split('\n').length, 1);
+    assert.match(line, /no phase given, so no snapshot: pass --phase <N>/);
+    assert.ok(fs.existsSync(path.join(ctx.cwd, '.planning/musk/calibration.json')));
+    assert.equal(ctx.commits.at(-1).message, 'docs(musk): calibration');
+  }
+});
