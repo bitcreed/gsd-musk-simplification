@@ -534,3 +534,15 @@ test('an agent naming an unknown phase is dropped, not charged to the phase its 
   assert.equal(c.by_phase['5'].tokens_total, 100, 'only the driver itself, which named phase 5');
   assert.equal(c.totals.attributed_to_phase, 100);
 });
+
+test('only commands that take a phase take one from their arguments', () => {
+  const { commandSwitch } = require('../lib/transcripts.cjs');
+  const phase = (name, args) => commandSwitch(name, args).phase;
+  for (const [n, a] of [['/gsd-fast', 'fix 2 typos'], ['/gsd-debug', 'error 5 on login'], ['/gsd-new-milestone', 'v2 3 things'], ['/gsd-capture', '--backlog 4 ideas'], ['/gsd-quick', 'do 7'], ['/gsd-musk-retro', '--since 2026']]) {
+    assert.equal(phase(n, a), null, n);
+  }
+  for (const [n, a] of [['/gsd-plan-phase', '03 --skip-research'], ['/gsd-secure-phase', '3'], ['/gsd-verify-work', '3'], ['/gsd-code-review', '3 --fix'], ['/gsd-ui-review', '3'], ['/gsd-eval-review', '3'],
+    ['/gsd-add-tests', '3 edge cases'], ['/gsd-review', '--phase 3 --all'], ['/gsd-plan-review-convergence', '3'], ['/gsd-autonomous', '--only 3'], ['/gsd-ship', '3'], ['/gsd-extract-learnings', '3'], ['gsd-musk-roadmap', 'auto 3'], ['musk-roadmap', 'auto 3']]) {
+    assert.equal(phase(n, a), '3', n);
+  }
+});

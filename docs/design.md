@@ -192,8 +192,9 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
   run's identified items, so a batch item carries its share of orchestration as a `/gsd-quick`
   task carries its whole orchestrator. [inferred] An even split, not per-item weighting: the
   orchestrator's turns serve all items at once. A run with no identifiable item adds no sample; its
-  tokens stay in `orchestrator:/gsd-quick-batch`. Quick commands never take a phase from their
-  arguments (`--jobs 3`, "fix 2 typos").
+  tokens stay in `orchestrator:/gsd-quick-batch`. Only commands that
+  take a phase (`*-phase`, `verify-work`, `code-review`, `autonomous`, …) get one from their arguments;
+  a number in any other command's (`--jobs 3`, "fix 2 typos") is not a phase.
 - Derived prices (only when n ≥ 5 samples in this project, else `null`):
   `per_task`, `per_plan_overhead` (least-squares fit of executor tokens = a + b·tasks),
   `per_phase` (all attributed tokens of a phase), `per_quick_task`, `per_req`
