@@ -22,3 +22,17 @@ for (const rel of prompts) {
     assert.doesNotMatch(text, bare);
   });
 }
+
+test('approved cuts are not logged as inferred, and every cut is logged before the edit that names its id', () => {
+  const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+  const frag = read('fragments/discuss-pre.md');
+  assert.match(frag, /approved: omit `--inferred`/);
+  assert.match(frag, /Log each cut before you edit/);
+  assert.match(frag, /Status to `Deferred \(musk <M-id>\)`/);
+  assert.match(read('skills/musk-roadmap/SKILL.md'), /Log each cut first/);
+});
+
+test('the retro reads one milestone, not the whole project', () => {
+  const retro = fs.readFileSync(path.join(root, 'skills/musk-retro/SKILL.md'), 'utf8');
+  assert.match(retro, /musk stats --milestone <slug> --json` and `gsd_run musk list --milestone <slug> --json/);
+});
