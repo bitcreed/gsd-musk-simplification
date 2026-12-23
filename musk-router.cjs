@@ -420,11 +420,15 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const { entry, error: mErr } = milestoneEntry();
   if (mErr) return fail(mErr);
   const ph = flags.phase !== undefined ? planning.normPhase(flags.phase) : null;
-  // The phase's scope: --milestone's, else where the phase lives (verify:post runs without --ws).
-  const sc = entry ? { ws: entry.ws, dir: entry.scope, milestone: label(entry) } : ph ? phaseHome(ph) : { ws: P.ws, dir: planDir, milestone: null };
+  // The phase's scope: --milestone's, --workstream's, else where the phase lives (verify:post runs
+  // without --ws).
+  const wsScope = !entry && ph && wsFlag !== undefined ? index().scopes.find((s) => (s.ws || '') === wsFlag) : null;
+  const sc = entry ? { ws: entry.ws, dir: entry.scope, milestone: label(entry) }
+    : wsScope ? { ws: wsScope.ws, dir: wsScope.dir, milestone: index().current(wsScope.ws, ph) }
+      : ph ? phaseHome(ph) : { ws: P.ws, dir: planDir, milestone: null };
   const opts = {
     phase: flags.phase, place, keyOf,
-    key: ph ? scopes.key(sc.ws, ph) : undefined,
+    ...(ph ? { key: scopes.key(sc.ws, ph), match: (r) => scopes.phaseMatch(index(), r, ph, sc.ws, sc.milestone) } : {}),
     ...(entry ? { milestone: label(entry), ws: entry.ws || null, keys: new Set(entry.phases.map((p) => scopes.key(entry.ws, p))) } : {}),
     ...(!entry && wsFlag !== undefined ? { ws: wsFlag || null } : {}),
   };

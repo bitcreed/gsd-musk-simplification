@@ -94,3 +94,13 @@ test('a phase the current milestone finished and archived early still counts as 
   put('milestones/v2.0-phases/04-anything/04-01-PLAN.md', '---\nwave: 1\n---\n');
   assert.deepEqual(run(ctx, ['milestone-check']).phases_started, ['3', '4', '5'], 'by title, by version dir, by tick');
 });
+
+test('stats --phase leaves out the cuts of the archived phase of the same number', () => {
+  const { ctx, rows } = restarted();
+  const cut = { type: 'cut', class: 'impl', unit: 'task', ref: 'x', reason: 'r', status: 'applied', qty: 1 };
+  rows(old({ ...cut, id: 'M-0001' }), { ...cut, id: 'M-0002', ts: '2026-07-01T00:00:00Z', phase: '1' });
+  run(ctx, ['log', '--class', 'impl', '--unit', 'task', '--ref', 'y', '--reason', 'r', '--phase', '1']);
+  const s = run(ctx, ['stats', '--phase', '1']);
+  assert.deepEqual([s.cuts.applied, s.ambiguous], [1, 1]);
+  assert.equal(run(ctx, ['stats', '--phase', '1', '--milestone', 'v1.0']).cuts.applied, 1);
+});

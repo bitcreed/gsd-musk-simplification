@@ -135,3 +135,22 @@ test('lean lane is priced as the ceremony it skips; reroute ranges stay ordered'
   const r = priceCut({ unit: 'reroute-quick' }, wide);
   assert.ok(r.p25 <= r.p50 && r.p50 <= r.p75, JSON.stringify(r));
 });
+
+test('stats --phase counts only the cuts and passes of that phase\'s scope', () => {
+  const ctx = setup('multi');
+  const at = (ws) => ({ env: ws ? { GSD_WORKSTREAM: ws } : {} });
+  const cut = ['log', '--class', 'impl', '--unit', 'task', '--ref', 'T', '--reason', 'r', '--phase', '7', '--point', 'plan:pre'];
+  run(ctx, cut, at('alpha'));
+  run(ctx, cut, at('beta'));
+  run(ctx, ['pass', '--phase', '7'], at('beta'));
+  // An older row without a workstream: alpha and beta both have a phase 7.
+  fs.appendFileSync(path.join(ctx.cwd, '.planning/musk/ledger.jsonl'), JSON.stringify({ id: 'M-0050', ts: '2026-09-01T00:00:00Z', type: 'cut', class: 'impl', unit: 'task', ref: 'x', reason: 'r', phase: '7', status: 'applied', qty: 1 }) + '\n');
+  const a = run(ctx, ['stats', '--phase', '7'], at('alpha'));
+  assert.deepEqual([a.key, a.cuts.applied, a.ambiguous, a.pass_cost.injections.discuss], ['alpha:7', 1, 1, 0]);
+  assert.equal(run(ctx, ['stats', '--phase', '7'], at('beta')).pass_cost.injections.discuss, 1);
+  const w = run(ctx, ['stats', '--phase', '7', '--workstream', 'beta'], at('alpha'));
+  assert.deepEqual([w.key, w.cuts.applied], ['beta:7', 1], '--workstream names the scope');
+  run(ctx, ['record', '--phase', '7'], { ...at('beta'), json: false });
+  const snap = fs.readFileSync(path.join(ctx.cwd, '.planning/musk/ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).at(-1);
+  assert.deepEqual([snap.ws, snap.estimated.cuts_applied], ['beta', 1]);
+});
