@@ -186,6 +186,12 @@ test('worktree: a lock file or a worktree without .planning reports nothing', ()
   assert.equal(run(bare, ['commit'], { cwd: wt2 }).foreign_dirty, undefined);
 });
 
+test('worktree: a ledger write whose commit failed says why', () => {
+  const { ctx, wt } = repoWithWorktree();
+  const deps = { commit: () => ({ ok: false, reason: 'failed', error: 'hook says no' }) };
+  assert.match(run(ctx, ['pass', '--phase', '4'], { cwd: wt, deps, json: false }), /\(musk files not committed: failed: hook says no\)/);
+});
+
 test('worktree: parallel branches merge their ledger rows without a conflict or an id clash', () => {
   const { ctx, wt } = repoWithWorktree();
   const wt2 = path.join(ctx.tmp, 'wt2');

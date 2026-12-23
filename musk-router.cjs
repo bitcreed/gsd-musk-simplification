@@ -147,17 +147,27 @@ function gsdCommit(cwd, message, files) {
   const configDir = String(process.env.CLAUDE_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.claude');
   const tools = main && /gsd-tools\.cjs$/.test(main) ? main : path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const r = spawnSync(process.execPath, [tools, 'query', 'commit', message, '--files', ...files], { cwd, encoding: 'utf8', timeout: 60000 });
-  return commitVerdict(r.status, `${r.stdout || ''}`, `${r.stderr || ''}`);
+  return commitVerdict(r.status, `${r.stdout || ''}`, `${r.stderr || ''}`, r.error);
 }
 
-function commitVerdict(status, stdout, stderr = '') {
+// The line of stderr that names the cause: the `Error:` one of a node crash (which ends in node's
+// version banner), else the last.
+const errorLine = (stderr) => {
+  const lines = stderr.split('\n').map((l) => l.trim()).filter((l) => l && !/^Node\.js v\d/.test(l));
+  return lines.find((l) => /^\w*Error\b.*:/.test(l)) || lines.pop();
+};
+// `spawnError`: the child never ran or was stopped (a timeout).
+function commitVerdict(status, stdout, stderr = '', spawnError = null) {
   let res = null;
   try { res = JSON.parse(stdout); } catch { /* text mode */ }
   const reason = (res && res.reason) || (stdout.match(/"reason":\s*"([^"]+)"/) || [])[1] || stdout.trim().split('\n').pop() || (status === 0 ? 'committed' : 'failed');
   const ok = status === 0 && COMMIT_OK.test(reason);
-  const error = ok ? undefined : ((res && res.error) || stderr.trim().split('\n').pop() || undefined);
+  const error = ok ? undefined : ((res && res.error) || (spawnError && spawnError.message) || errorLine(stderr));
   return error ? { ok, reason, error } : { ok, reason };
 }
+
+// A commit verdict in one line, its cause included.
+const verdictText = (c) => (c.ok || !c.error ? c.reason : `${c.reason}: ${String(c.error).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
 
 // commit_docs as the INVOKING checkout sets it. musk state may be committed in the main checkout
 // (a worktree without .planning), where gsd-tools sees the main checkout's policy; a worktree or
@@ -206,7 +216,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const wtCommit = (what) => {
     if (!P.linked) return '';
     const c = commitMusk(d, P, `docs(musk): ${what}`);
-    return c.ok ? '' : ` (musk files not committed: ${c.reason})`;
+    return c.ok ? '' : ` (musk files not committed: ${verdictText(c)})`;
   };
   // Commands that print a commit verdict also name musk files left dirty in the main checkout,
   // where a command of the same run may have written (issue #1); "committed" must not hide them.
@@ -267,7 +277,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     // do (an upstream gap), so their main-checkout rows wait for the next execute:post.
     const r = commitMusk(d, P, flags.message || 'docs(musk): ledger and calibration');
     const f = paths.foreignDirty(d, P);
-    return emit(f ? { ...r, foreign_dirty: f } : r, `musk: commit ${r.reason}` + (f ? `\n${foreignLine(f)}` : ''));
+    return emit(f ? { ...r, foreign_dirty: f } : r, `musk: commit ${verdictText(r)}` + (f ? `\n${foreignLine(f)}` : ''));
   }
 
   if (sub === 'log') {
@@ -452,7 +462,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     // The project's calibration is musk state like the ledger: committed where it was written.
     const commit = commitMusk(d, P, 'docs(musk): calibration');
     const f = paths.foreignDirty(d, P);
-    const text = textCalibration(c, file) + (kept ? `\n${KEPT}` : '') + (commit.ok ? '' : ` (musk files not committed: ${commit.reason})`) + (f ? `\n${foreignLine(f)}` : '');
+    const text = textCalibration(c, file) + (kept ? `\n${KEPT}` : '') + (commit.ok ? '' : ` (musk files not committed: ${verdictText(commit)})`) + (f ? `\n${foreignLine(f)}` : '');
     return emit({ ...c, ...(kept ? { kept } : {}), commit, ...(f ? { foreign_dirty: f } : {}) }, text);
   }
 
@@ -499,7 +509,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     if (kept) line += `; ${KEPT}`;
     // verify:post: commit this phase's measurements with the rest of the phase's docs.
     const c = commitMusk(d, P, `docs(musk): phase ${s.phase || '?'} measurements`);
-    if (!c.ok) line += ` (musk files not committed: ${c.reason})`;
+    if (!c.ok) line += ` (musk files not committed: ${verdictText(c)})`;
     const f = paths.foreignDirty(d, P);
     if (f) line += `; uncommitted musk files in ${f.checkout} (${f.files.length}): commit them from that checkout`;
     d.stdout(line + '\n');

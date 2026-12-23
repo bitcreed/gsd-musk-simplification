@@ -343,3 +343,19 @@ test('two cuts logged under one id (branches or clones merged) both count, whate
   assert.deepEqual(run(other, ['list']).map((c) => [c.ref, c.confirmed]), [['B', true], ['A', false]]);
   assert.equal(run(other, ['reinstate', list[1].id, '--reason', 'x']).id, list[1].id);
 });
+
+test('a failed commit names its cause everywhere a verdict is printed', () => {
+  const { commitVerdict } = require('../musk-router.cjs');
+  const crash = "node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '/x/gsd-tools.cjs'\n    at Module._resolveFilename\n\nNode.js v22.1.0\n";
+  assert.equal(commitVerdict(1, '', crash).error, "Error: Cannot find module '/x/gsd-tools.cjs'");
+  assert.equal(commitVerdict(1, '', 'fatal: nope\n\nNode.js v22.1.0\n').error, 'fatal: nope');
+  assert.equal(commitVerdict(null, '', '', new Error('spawnSync node ETIMEDOUT')).error, 'spawnSync node ETIMEDOUT');
+
+  const ctx = setup('proj');
+  const deps = { commit: () => ({ ok: false, reason: 'failed', error: 'hook\nsays no' }) };
+  assert.equal(run(ctx, ['commit'], { json: false }).trim(), 'musk: commit nothing_to_commit');
+  run(ctx, cut());
+  assert.equal(run(ctx, ['commit'], { json: false, deps }).trim(), 'musk: commit failed: hook says no');
+  assert.match(run(ctx, ['calibrate'], { json: false, deps }), /\(musk files not committed: failed: hook says no\)/);
+  assert.match(run(ctx, ['record', '--phase', '3'], { json: false, deps }), /\(musk files not committed: failed: hook says no\)\n$/);
+});

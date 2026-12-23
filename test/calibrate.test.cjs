@@ -86,7 +86,7 @@ test('calibrate: commits the project calibration like any other musk write', () 
 
   const bad = setup('proj');
   const text = run(bad, ['calibrate'], { json: false, deps: { commit: () => ({ ok: false, reason: 'failed', error: 'x' }) } });
-  assert.match(text, /\(musk files not committed: failed\)/);
+  assert.match(text, /\(musk files not committed: failed: x\)/);
 });
 
 test('calibrate: no transcripts -> basis none; stats fall back to labelled priors', () => {
