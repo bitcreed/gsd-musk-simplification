@@ -3,34 +3,38 @@
 ## Unreleased
 
 - **Measured costs are not lost.** `record` and `calibrate` no longer replace a measured
-  `calibration.json` when they find no transcripts (another Claude profile or machine): they keep it
-  and say so. Without transcripts, phases and prices come from the ledger's snapshots. A snapshot
-  also stands in when only part of a phase's transcripts is left, and the fullest one is used, not
-  the latest. Phase totals, and the prices built on them, can rise.
+  `calibration.json` when they find no transcripts, or other and fewer ones (another Claude profile or
+  machine): they keep it, add the phases measured higher here, and say so. Without transcripts, phases
+  and prices come from the ledger's snapshots. A snapshot also stands in when only part of a phase's
+  transcripts is left, and the fullest one is used, not the latest. Snapshots written by earlier
+  versions may include tokens the `/gsd-fast` fix below removes, so they do so only when
+  transcripts are known to be gone. Phase totals, and the prices built on them, can rise.
 - **`calibration.json` holds no local path.** `transcript_dir` is gone: nothing read it, and the file
   is committed with `.planning/`. Rerun `musk calibrate` in projects you publish; the old value stays
   in their git history.
 - **Two cuts under one id both count.** Branches or clones that each logged `M-0008` kept both rows,
   but only the first was read. The other is now listed as `M-0008~3fa9`. Totals of affected ledgers
-  rise.
+  rise. New `reinstate`, `confirm` and `attribute` rows say which of the two they mean; older ones
+  count for the first.
 - **`stats` and `record --phase N` count one scope.** They summed the cuts of every workstream with a
   phase N. Snapshot rows already written keep their numbers.
 - **Restarted phase numbers** (`/gsd-new-milestone --reset-phase-numbers`): the archived phase of the
-  same number no longer counts as the current one, so the milestone pass and the per-phase pass
+  same number no longer counts as the current one (titles are compared in any script), so the milestone pass and the per-phase pass
   run, and new rows carry the new version.
 - **Ticked phases.** The line after each verify no longer suggests the milestone pass for phases
-  ticked in ROADMAP.md, and they do not hold back the retro. A ticked plan bullet that mentions a
-  phase does not tick it. `milestone-check` drops `run` and `first_of_milestone`; use `pass_due`.
+  ticked in ROADMAP.md, and they do not hold back the retro. A plan or to-do bullet that mentions a
+  phase does not tick or untick it. `milestone-check` drops `run` and `first_of_milestone`; use `pass_due`.
 - **Mistyped arguments fail.** Unknown flags, flags without a value, unknown workstreams and a bad
   `--since` are errors instead of a wrong row in the ledger. `musk help` and `<sub> --help` print the
   arguments. The `commit` and `record` step hooks stay lenient.
-- `record` without a phase appends no empty snapshot and says that the phase is missing.
+- `record` without a phase number appends no empty snapshot and says why.
+- `--workstream root` names the root scope.
 - A failed commit is printed with its cause.
 - Only commands that take a phase get one from their arguments (`/gsd-fast fix 2 typos` was phase 2).
 - Trailing YAML comments in plan frontmatter are ignored.
 - A project in a subfolder of a repo that has its own `.planning/` reads its own transcripts.
 - `scripts/real-world-stats.cjs` works on projects without transcripts.
-- The retro reports the milestone's numbers, not the project's. In `ask` mode, cuts you approved are
+- The retro reports the milestone's numbers, not the project's, and still reviews every unreviewed cut. In `ask` mode, cuts you approved are
   no longer logged as inferred.
 - README figures come from the 2026-11-27 refresh.
 
