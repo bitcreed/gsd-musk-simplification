@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setup, run } = require('./helpers.cjs');
-const { parseFrontmatter, normPhase } = require('../lib/planning.cjs');
+const { parseFrontmatter, normPhase, sameName } = require('../lib/planning.cjs');
 
 test('milestone-check: phases with CONTEXT/PLAN are started; the pass stays due for the rest', () => {
   const r = run(setup('proj'), ['milestone-check']);
@@ -127,6 +127,26 @@ test('a ticked plan bullet that mentions a phase does not tick that phase', () =
     bullets(t, ['- [ ] **Phase 3: Alpha** - x', '- [ ] **Phase 4: Beta**', b]);
     assert.equal(run(t, ['milestone-check']).pass_due, false, b);
   }
+});
+
+test('a ticked phase bullet counts in its common Markdown forms; a to-do that mentions the phase does not untick it', () => {
+  const due = (...lines) => {
+    const ctx = setup('proj');
+    bullets(ctx, ['- [ ] **Phase 3: Alpha** - x', '- [ ] **Phase 4: Beta**', ...lines]);
+    return run(ctx, ['milestone-check']).pass_due;
+  };
+  for (const b of ['[Phase 5: Gamma](x)', '**[Phase 5: Gamma](x.md)**', '✅ **Phase 5: Gamma**', '**~~Phase 5: Gamma~~**', '*Phase 5: Gamma*', '**v1.1 Phase 5: Gamma**']) {
+    assert.equal(due(`- [x] ${b}`), false, b);
+    assert.equal(due(`- [ ] ${b}`), true, b);
+  }
+  assert.equal(due('- [x] **Phase 5: Gamma**', '- [ ] Phase 5 UAT on a phone'), false);
+  assert.equal(due('- [x] **Phase 5: Gamma**', '- [ ] **Phase 5: Gamma**'), true, 'listed open as well: not done');
+  assert.equal(due('- [x] **Phase 5: Gamma**', '- [ ] **Phase 5** - Gamma'), true);
+});
+
+test('names: the same phase in any script, shortened, reworded or as an ASCII slug', () => {
+  for (const [a, b] of [['請求', '請求'], ['Счета и оплата', 'счета-и-оплата'], ['Über Menü', 'ber-men'], ['Über Menü', 'uber-menu'], ['Billing', 'billing-v2'], ['Billing export rework', 'export-and-billing'], ['—', '—']]) assert.equal(sameName(a, b), true, `${a} / ${b}`);
+  for (const [a, b] of [['請求', '輸出'], ['請求 API', '検索 API'], ['Billing', 'Setup'], ['請求', 'setup']]) assert.equal(sameName(a, b), false, `${a} / ${b}`);
 });
 
 test('record: a ticked phase needs no milestone pass and does not hold back the retro', () => {
