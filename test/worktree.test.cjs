@@ -248,3 +248,37 @@ test('workstream: a single-milestone ROADMAP without a 🚧 marker owns all its 
   assert.deepEqual(r.phases, ['6', '7']);
   assert.equal(r.pass_due, true);
 });
+
+test('a project in a subfolder of a repo that has its own .planning reads its own transcripts', () => {
+  const { projectSlug } = require('../lib/transcripts.cjs');
+  const { resolve } = require('../lib/paths.cjs');
+  const ctx = setup('proj');
+  const pkg = path.join(ctx.cwd, 'pkg');
+  fs.cpSync(path.join(ctx.cwd, '.planning'), path.join(pkg, '.planning'), { recursive: true });
+  git(ctx.cwd, 'init', '-q');
+  git(ctx.cwd, 'config', 'user.email', 't@t');
+  git(ctx.cwd, 'config', 'user.name', 't');
+  git(ctx.cwd, 'add', '-A');
+  git(ctx.cwd, 'commit', '-qm', 'init');
+  const session = (dir, tokens) => {
+    const to = path.join(ctx.home, '.claude', 'projects', projectSlug(dir));
+    fs.mkdirSync(to, { recursive: true });
+    fs.writeFileSync(path.join(to, `s${tokens}.jsonl`), [
+      { type: 'user', cwd: dir, timestamp: '2026-09-01T00:00:00Z', message: { role: 'user', content: '<command-name>/gsd-plan-phase</command-name>\n<command-args>1</command-args>' } },
+      { type: 'assistant', cwd: dir, timestamp: '2026-09-01T00:00:01Z', message: { id: `m${tokens}`, role: 'assistant', content: [], usage: { input_tokens: tokens } } },
+    ].map((l) => JSON.stringify(l) + '\n').join(''));
+  };
+  session(ctx.cwd, 1111);
+  session(pkg, 7);
+  assert.equal(run(ctx, ['calibrate'], { cwd: pkg }).by_phase['1'].tokens_total, 7);
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 1111, 'the root project is read as before');
+
+  // From a linked worktree: the same subfolder of the main checkout.
+  const wt = path.join(ctx.tmp, 'wt');
+  git(ctx.cwd, 'worktree', 'add', '-q', wt);
+  const P = resolve({ fs, env: {} }, path.join(wt, 'pkg'));
+  assert.deepEqual([fs.realpathSync(P.mainRoot), P.stateRoot, P.linked], [fs.realpathSync(pkg), path.join(wt, 'pkg'), true]);
+  assert.equal(run(ctx, ['calibrate'], { cwd: path.join(wt, 'pkg') }).by_phase['1'].tokens_total, 7);
+  run(ctx, ['log', '--class', 'impl', '--unit', 'task', '--ref', 'T', '--reason', 'x'], { cwd: pkg });
+  assert.deepEqual(run(ctx, ['commit'], { cwd: path.join(wt, 'pkg') }).foreign_dirty.files, ['.planning/musk/.gitattributes', '.planning/musk/.gitignore', '.planning/musk/calibration.json', '.planning/musk/ledger.jsonl']);
+});
