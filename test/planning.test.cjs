@@ -7,36 +7,34 @@ const path = require('node:path');
 const { setup, run } = require('./helpers.cjs');
 const { parseFrontmatter, normPhase } = require('../lib/planning.cjs');
 
-test('milestone-check: false once a phase of the milestone has CONTEXT/PLAN', () => {
+test('milestone-check: phases with CONTEXT/PLAN are started; the pass stays due for the rest', () => {
   const r = run(setup('proj'), ['milestone-check']);
   assert.equal(r.milestone, 'v1.1 Lean');
   assert.deepEqual(r.phases, ['3', '4', '5']);
   assert.deepEqual(r.phases_started, ['3', '4']);
-  assert.equal(r.first_of_milestone, false);
-  assert.equal(r.run, false);
+  assert.equal(r.pass_due, true, 'phase 5 is still unstarted');
   assert.equal(r.marker, path.join('.planning', 'musk', 'MILESTONE-v1.1.md'));
 });
 
-test('milestone-check: true on a fresh milestone, false once the marker exists', () => {
+test('milestone-check: pass_due on a fresh milestone, not once the marker exists', () => {
   const ctx = setup('fresh');
   const r = run(ctx, ['milestone-check']);
   assert.deepEqual(r.phases_started, []);
-  assert.equal(r.first_of_milestone, true);
   assert.equal(r.marker_exists, false);
-  assert.equal(r.run, true);
+  assert.equal(r.pass_due, true);
+  assert.deepEqual([r.run, r.first_of_milestone], [undefined, undefined], 'pass_due is the one verdict');
   fs.mkdirSync(path.join(ctx.cwd, '.planning/musk'), { recursive: true });
   fs.writeFileSync(path.join(ctx.cwd, r.marker), '# done\n');
   const again = run(ctx, ['milestone-check']);
   assert.equal(again.marker_exists, true);
-  assert.equal(again.first_of_milestone, true);
-  assert.equal(again.run, false);
+  assert.equal(again.pass_due, false);
 });
 
 test('milestone-check never throws without a ROADMAP', () => {
   const ctx = setup('fresh');
   fs.rmSync(path.join(ctx.cwd, '.planning/ROADMAP.md'));
   const r = run(ctx, ['milestone-check']);
-  assert.equal(r.run, false);
+  assert.equal(r.pass_due, false);
   assert.ok(r.notes.length);
 });
 
@@ -110,4 +108,38 @@ test('frontmatter: trailing YAML comments are not part of the value', () => {
   const fm = parseFrontmatter(['---', 'wave: 1  # same wave as 02', 'depends_on: []  # none', 'requirements: # filled by the planner', '  - R-1 # first', '  - "R #2"',
     'files_modified: [a#b.md, "c # d"] # two', "title: it's fine # really", 'estimate: # guess', '  tasks: 3 # or 4', 'empty: "" # x', '---', ''].join('\n'));
   assert.deepEqual(fm, { wave: 1, depends_on: [], requirements: ['R-1', 'R #2'], files_modified: ['a#b.md', 'c # d'], title: "it's fine", estimate: { tasks: 3 }, empty: '' });
+});
+
+// proj's milestone v1.1 with its phase list replaced: phases 3 and 4 are started, 5 is not.
+function bullets(ctx, lines) {
+  const rm = path.join(ctx.cwd, '.planning/ROADMAP.md');
+  const text = fs.readFileSync(rm, 'utf8').replace(/- \[ \] \*\*Phase 3[\s\S]*?\n\n/, `${lines.join('\n')}\n\n`);
+  fs.writeFileSync(rm, text);
+}
+const record = (ctx, phase) => run(ctx, ['record', '--phase', phase], { json: false });
+
+test('a ticked plan bullet that mentions a phase does not tick that phase', () => {
+  const ctx = setup('proj');
+  bullets(ctx, ['- [ ] **Phase 3: Alpha** - x', '  - [x] 03-01-PLAN.md — base used by Phase 5', '- [ ] **Phase 4: Beta**', '- [ ] **Phase 5: Gamma**']);
+  assert.equal(run(ctx, ['milestone-check']).pass_due, true);
+  for (const b of ['- [x] **Phase 5: Gamma**', '- [x] ~~**Phase 5: Gamma**~~ superseded', '* [X] Phase 05 — Gamma']) {
+    const t = setup('proj');
+    bullets(t, ['- [ ] **Phase 3: Alpha** - x', '- [ ] **Phase 4: Beta**', b]);
+    assert.equal(run(t, ['milestone-check']).pass_due, false, b);
+  }
+});
+
+test('record: a ticked phase needs no milestone pass and does not hold back the retro', () => {
+  const ctx = setup('proj');
+  bullets(ctx, ['- [ ] **Phase 3: Alpha** - x', '- [x] **Phase 4: Beta**', '- [x] **Phase 5: Gamma** - superseded']);
+  assert.equal(run(ctx, ['milestone-check']).pass_due, false);
+  assert.match(record(ctx, '3'), /NEXT STEP for the user: \/gsd-musk-retro/);
+});
+
+test('a phase ticked only under a shipped heading is still ticked', () => {
+  const ctx = setup('fresh');
+  fs.writeFileSync(path.join(ctx.cwd, '.planning/STATE.md'), '---\nmilestone: v1.2\n---\n');
+  fs.writeFileSync(path.join(ctx.cwd, '.planning/ROADMAP.md'), '# Roadmap\n\n### ✅ v1.2 Store\n\n- [x] Phase 3: Alpha\n- [x] Phase 4: Beta\n');
+  const mc = run(ctx, ['milestone-check']);
+  assert.deepEqual([mc.phases, mc.pass_due], [['3', '4'], false]);
 });

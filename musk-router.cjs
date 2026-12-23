@@ -21,6 +21,7 @@ const planning = require('./lib/planning.cjs');
 const { auditPhase } = require('./lib/audit.cjs');
 const cal = require('./lib/calibrate.cjs');
 const { computeStats, snapshotRow } = require('./lib/stats.cjs');
+const { milestoneStatus } = require('./lib/milestone.cjs');
 const { dueStep } = require('./lib/reminders.cjs');
 const { muskConfig } = require('./lib/config.cjs');
 const paths = require('./lib/paths.cjs');
@@ -146,21 +147,6 @@ function commitMusk(d, P, message) {
   if (!d.fs.existsSync(path.join(P.stateDir, 'musk'))) return { ok: true, reason: 'nothing_to_commit' };
   if (commitDocsOff(d, P)) return { ok: true, reason: 'skipped_commit_docs_false' };
   try { return d.commit(P.stateRoot, message, [rel + '/']); } catch (e) { return { ok: false, reason: 'failed', error: e.message }; }
-}
-
-// milestone-check plus the settings in effect and `pass_due`: the milestone pass never ran, it is
-// enabled, and unstarted phases remain for it to trim. `entry`: a --milestone match to check
-// instead of planDir's current milestone.
-function milestoneStatus(d, planDir, stateDir, rootPlanDir, root, entry = null, ws = null) {
-  const mc = planning.milestoneCheck(d, planDir, stateDir, root, entry);
-  const config = muskConfig(d, planDir, rootPlanDir);
-  // A phase ticked `[x]` in ROADMAP.md (done or superseded) has nothing left to trim.
-  let roadmap = '';
-  try { roadmap = d.fs.readFileSync((entry && entry.roadmap) || path.join(planDir, 'ROADMAP.md'), 'utf8'); } catch { /* none */ }
-  const ticked = new Set([...roadmap.matchAll(/^\s*[-*]\s*\[[xX]\].*?\bPhase\s+(\d+(?:\.\d+)*)/gm)].map((m) => planning.normPhase(m[1])));
-  const unstarted = mc.phases.filter((p) => !mc.phases_started.includes(p) && !ticked.has(p));
-  const passDue = Boolean(mc.milestone) && !mc.marker_exists && unstarted.length > 0 && config.milestone_pass !== false && config.enabled !== false;
-  return { ...mc, ...(ws ? { ws } : {}), pass_due: passDue, config };
 }
 
 function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
@@ -343,15 +329,17 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     if (!phase) return emit({ phase: flags.phase ?? null, recorded: null, action: 'none' }, `musk: no phase check for ${flags.phase ?? '(none)'}`);
     // The milestone pass is due here too: discuss is optional, and a project planned straight from
     // its roadmap would otherwise never get it (the verify:post reminder only reaches the user).
-    const ms = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root);
+    const ms = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root).report;
     // The host read this phase's requirement IDs before the planner started and hands the same
     // list to the plan checker and the coverage gate, so a requirement deferred from here would be
     // flagged as missing. At plan time this phase's requirement cuts are therefore proposals only.
     const msLine = ms.pass_due ? `musk: the milestone pass never ran. Before anything else, invoke skill \`gsd-musk-roadmap\` with \`auto ${phase}\`, but leave phase ${phase}'s own requirements in place (log their cuts with --status proposed), then continue below.\n` : '';
     const rows = ledger.readLedger(d, stateDir);
-    let evidence = ledger.passRecorded(rows, phase, sc.ws || null, (r) => place(r).ws) ? 'ledger' : null;
+    const { milestone } = phaseHome(phase);
+    const isOther = (r) => scopes.otherMilestone(index(), r, phase, sc.ws, milestone);
+    let evidence = ledger.passRecorded(rows, phase, sc.ws || null, (r) => place(r).ws, isOther) ? 'ledger' : null;
     if (!evidence) {
-      const pd = planning.findPhaseDir(d, sc.dir, phase);
+      const pd = planning.currentPhaseDirs(d, sc.dir)(phase);
       const ctxFile = pd && (() => { try { return d.fs.readdirSync(pd.dir).find((f) => /CONTEXT\.md$/.test(f)); } catch { return null; } })();
       if (ctxFile && /\bmusk\b/i.test(d.fs.readFileSync(path.join(pd.dir, ctxFile), 'utf8'))) evidence = 'context';
     }
@@ -374,7 +362,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     const { entry, error: mErr } = milestoneEntry();
     if (mErr) return fail(mErr);
     const sc = entry ? { ws: entry.ws, dir: entry.scope } : flags.phase !== undefined ? scopeFor(flags.phase) : { ws: P.ws, dir: planDir };
-    const r = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root, entry, sc.ws);
+    const r = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root, entry, sc.ws).report;
     return emit(r, Object.entries(r).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a}=${b}`).join(' ') : v}`).join('\n'));
   }
 

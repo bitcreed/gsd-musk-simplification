@@ -106,7 +106,6 @@ test('archived workstream milestones: milestone-check, audit and stats reach the
   assert.deepEqual(mc.phases, ['3', '6']);
   assert.deepEqual(mc.phases_started, ['3', '6']);
   assert.equal(mc.marker, path.join('.planning', 'musk', 'MILESTONE-v1.5.md'), 'the retro writes RETRO-v1.5.md beside it');
-  assert.equal(mc.run, false);
   assert.equal(mc.pass_due, false);
   assert.throws(() => run(ctx, ['milestone-check', '--milestone', 'v9.9']), /no milestone v9\.9/);
 

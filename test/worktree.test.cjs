@@ -240,5 +240,5 @@ test('workstream: a single-milestone ROADMAP without a 🚧 marker owns all its 
   const r = run(ctx, ['milestone-check'], { env: { GSD_WORKSTREAM: 'w2' } });
   assert.equal(r.milestone, 'v2.0');
   assert.deepEqual(r.phases, ['6', '7']);
-  assert.equal(r.run, true);
+  assert.equal(r.pass_due, true);
 });
