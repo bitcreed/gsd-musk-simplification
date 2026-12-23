@@ -344,6 +344,25 @@ test('two cuts logged under one id (branches or clones merged) both count, whate
   assert.equal(run(other, ['reinstate', list[1].id, '--reason', 'x']).id, list[1].id);
 });
 
+test('a follow-up row names the cut it was logged for, also after its id turned out to be a duplicate', () => {
+  const file = (ctx) => path.join(ctx.cwd, '.planning/musk/ledger.jsonl');
+  const branch = (ref, now) => {
+    const ctx = setup('proj');
+    run(ctx, cut(['--inferred']).map((a) => (a === 'T-1' ? ref : a)), { now });
+    return ctx;
+  };
+  const [one, two] = [branch('A', '2026-11-01T00:00:00Z'), branch('B', '2026-11-02T00:00:00Z')];
+  assert.equal(run(two, ['reinstate', 'M-0001', '--reason', 'B needed']).id, 'M-0001');
+  fs.appendFileSync(file(one), fs.readFileSync(file(two), 'utf8')); // what merge=union leaves
+  const state = () => run(one, ['list']).map((c) => [c.ref, c.reinstated, c.confirmed]);
+  assert.deepEqual(state(), [['A', false, false], ['B', true, false]]);
+  run(one, ['confirm', 'M-0001']);
+  assert.deepEqual(state(), [['A', false, true], ['B', true, false]], 'the bare id is the first cut\'s, as list shows it');
+  // A row of an earlier version names no cut: it saw only the first one under the id.
+  fs.appendFileSync(file(one), JSON.stringify({ id: 'M-0001', ts: '2026-11-03T00:00:00Z', type: 'reinstate', reason: 'x' }) + '\n');
+  assert.equal(run(one, ['list'])[0].reinstated, true);
+});
+
 test('a failed commit names its cause everywhere a verdict is printed', () => {
   const { commitVerdict } = require('../musk-router.cjs');
   const crash = "node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '/x/gsd-tools.cjs'\n    at Module._resolveFilename\n\nNode.js v22.1.0\n";
@@ -360,8 +379,18 @@ test('a failed commit names its cause everywhere a verdict is printed', () => {
   assert.match(run(ctx, ['record', '--phase', '3'], { json: false, deps }), /\(musk files not committed: failed: hook says no\)\n$/);
 });
 
+test('a commit that could not start or timed out names the cause', () => {
+  const ctx = setup('proj');
+  run(ctx, cut());
+  const node = process.execPath;
+  process.execPath = path.join(ctx.tmp, 'no-node');
+  try {
+    assert.match(run(ctx, ['commit'], { json: false, deps: { commit: undefined } }), /commit failed: spawnSync .*ENOENT/);
+  } finally { process.execPath = node; }
+});
+
 test('record without a phase refreshes the calibration and appends no empty snapshot', () => {
-  for (const extra of [[], ['--phase', ''], ['--phase', 'quick']]) {
+  for (const [extra, why] of [[[], /no phase given, so no snapshot: pass --phase <N>/], [['--phase', ''], /no phase given/], [['--phase', 'AB-42'], /AB-42 is not a phase number, so no snapshot/]]) {
     const ctx = setup('proj');
     run(ctx, cut());
     const file = path.join(ctx.cwd, '.planning/musk/ledger.jsonl');
@@ -369,7 +398,7 @@ test('record without a phase refreshes the calibration and appends no empty snap
     const line = run(ctx, ['record', ...extra], { json: false });
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.equal(line.trim().split('\n').length, 1);
-    assert.match(line, /no phase given, so no snapshot: pass --phase <N>/);
+    assert.match(line, why);
     assert.ok(fs.existsSync(path.join(ctx.cwd, '.planning/musk/calibration.json')));
     assert.equal(ctx.commits.at(-1).message, 'docs(musk): calibration');
   }
