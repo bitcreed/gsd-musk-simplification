@@ -70,7 +70,7 @@ const fmtQ = (q) => (q ? `p25 ${fmtTok(q.p25)} / p50 ${fmtTok(q.p50)} / p75 ${fm
 function textList(cuts) {
   if (!cuts.length) return 'No cuts recorded.';
   return cuts.map((c) => [
-    c.id, c.class, c.unit, c.qty > 1 ? `x${c.qty}` : '', c.status, c.reinstated ? '[REINSTATED]' : '', c.unreviewed ? '[UNREVIEWED]' : '',
+    c.id, c.class, c.unit, c.qty > 1 ? `x${c.qty}` : '', c.status, c.reinstated ? '[REINSTATED]' : '', c.unreviewed ? '[UNREVIEWED]' : '', c.duplicate_of ? `[DUPLICATE ID ${c.duplicate_of}]` : '',
     c.phase ? `phase ${c.ws ? `${c.ws}:` : ''}${c.phase}` : '', c.milestone || '', c.ambiguous ? `[AMBIGUOUS ${c.ambiguous.join('|')}]` : '', c.ref, '-', c.reason,
   ].filter(Boolean).join(' ')).join('\n');
 }

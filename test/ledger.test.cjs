@@ -312,3 +312,34 @@ test('lock: concurrent processes reclaiming one dead owner\'s lock still get dis
   assert.equal(new Set(ids).size, N);
   assert.deepEqual(fs.readdirSync(path.dirname(lock)).filter((f) => f.startsWith('.ledger.lock')), []);
 });
+
+test('two cuts logged under one id (branches or clones merged) both count, whatever the line order', () => {
+  const file = (ctx) => path.join(ctx.cwd, '.planning/musk/ledger.jsonl');
+  const row = (ref, ts) => ({ id: 'M-0008', ts, type: 'cut', class: 'impl', unit: 'task', ref, reason: 'r', status: 'applied', qty: 1, inferred: true });
+  const a = row('A', '2026-11-01T00:00:00Z');
+  const b = row('B', '2026-11-02T00:00:00Z');
+  const load = (rows) => {
+    const ctx = setup('proj');
+    fs.mkdirSync(path.dirname(file(ctx)), { recursive: true });
+    fs.writeFileSync(file(ctx), rows.map((r) => JSON.stringify(r) + '\n').join(''));
+    return ctx;
+  };
+  const ctx = load([a, b, a]);
+  const list = run(ctx, ['list']);
+  assert.deepEqual(list.map((c) => c.ref), ['A', 'B'], 'an exact repeat stays one cut');
+  assert.equal(list[0].id, 'M-0008');
+  assert.match(list[1].id, /^M-0008~[0-9a-f]{4}$/);
+  assert.equal(run(ctx, ['stats']).cuts.applied, 2);
+  assert.match(run(ctx, ['list'], { json: false }), /M-0008~\w{4} .*\[DUPLICATE ID M-0008\]/);
+
+  run(ctx, ['confirm', list[1].id]);
+  assert.deepEqual(run(ctx, ['list']).map((c) => c.confirmed), [false, true]);
+  run(ctx, ['reinstate', 'M-0008', '--reason', 'x']);
+  assert.deepEqual(run(ctx, ['list']).map((c) => c.reinstated), [true, false], 'the bare id keeps meaning the first cut');
+  assert.equal(run(ctx, cut()).id, 'M-0009');
+
+  // Another clone's merge can order the lines differently; B's derived id still names B.
+  const other = load([b, a, { id: list[1].id, ts: '2026-11-03T00:00:00Z', type: 'confirm', reason: 'ok' }]);
+  assert.deepEqual(run(other, ['list']).map((c) => [c.ref, c.confirmed]), [['B', true], ['A', false]]);
+  assert.equal(run(other, ['reinstate', list[1].id, '--reason', 'x']).id, list[1].id);
+});
