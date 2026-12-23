@@ -125,7 +125,8 @@ The capability ships a command module (`gsd_run musk …`), so the installer ask
 The module reads `.planning/` and this project's transcripts under `~/.claude/projects/<slug>/`
 (plus `<slug>--claude-worktrees-*` for Claude Code worktrees, and the dirs of parent folders below
 `$HOME`, from which it takes only what ran in or names the project).
-It sends nothing anywhere.
+It sends nothing anywhere. Its ledger and `calibration.json` (token totals per phase and agent type)
+are committed with `.planning/`, so they are published wherever you push that.
 
 ## Configure
 

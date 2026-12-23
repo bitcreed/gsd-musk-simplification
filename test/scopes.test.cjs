@@ -211,7 +211,7 @@ test('older rows: milestone derived from a phase one milestone holds, quick ids 
   assert.equal(run(ctx, ['stats']).cuts.applied, 5, 'no filter: every row');
 });
 
-test('a phase with no transcript data keeps the cost its latest snapshot measured', () => {
+test('a phase with no transcript data keeps the cost its snapshots measured', () => {
   const ctx = setup('multi');
   const snap = (tokens, at) => ({ ts: at, type: 'snapshot', phase: '1', measured: { plans: 1, tasks: 1, tokens, cache_read: 9, basis: 'harness' }, estimated: {} });
   appendRows(ctx, [snap(1000, '2026-08-01T00:00:00Z'), snap(5000, '2026-08-02T00:00:00Z'), { ts: '2026-08-03T00:00:00Z', type: 'snapshot', phase: '2', measured: { plans: null, tokens: null, basis: 'none' } }]);
@@ -220,7 +220,7 @@ test('a phase with no transcript data keeps the cost its latest snapshot measure
   assert.deepEqual(c.by_phase['1'], { tokens_total: 5000, cache_read_total: 9, by_agent_type: {}, basis: 'snapshot', snapshot_ts: '2026-08-02T00:00:00Z' });
   assert.equal(c.by_phase['2'], undefined);
   assert.equal(c.by_milestone['v1.0'].tokens_total, 5000);
-  assert.match(c.notes.join('\n'), /1 phase\(s\) without transcripts measured from their latest snapshot/);
+  assert.match(c.notes.join('\n'), /1 phase\(s\) whose transcripts are gone or incomplete take the cost a snapshot measured/);
   assert.equal(run(ctx, ['stats', '--milestone', 'v1.0']).measured.basis, 'snapshot');
   // A snapshot never re-records a snapshot-derived figure as a measurement of its own.
   run(ctx, ['record', '--phase', '1'], { json: false });

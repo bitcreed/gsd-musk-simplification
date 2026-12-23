@@ -98,3 +98,74 @@ test('calibrate: no transcripts -> basis none; stats fall back to labelled prior
   assert.deepEqual(s.prices.per_task, { p25: PRIORS.per_task, p50: PRIORS.per_task, p75: PRIORS.per_task, n: 0, basis: 'prior' });
   assert.equal(s.prices.per_phase.basis, 'prior');
 });
+
+const calFile = (ctx) => path.join(ctx.cwd, '.planning/musk/calibration.json');
+const onDisk = (ctx) => JSON.parse(fs.readFileSync(calFile(ctx), 'utf8'));
+const addRows = (ctx, rows) => {
+  fs.mkdirSync(path.dirname(calFile(ctx)), { recursive: true });
+  fs.appendFileSync(path.join(ctx.cwd, '.planning/musk/ledger.jsonl'), rows.map((r) => JSON.stringify(r) + '\n').join(''));
+};
+const snapshot = (phase, tokens, ts = '2026-08-01T00:00:00Z', basis = 'harness') => ({ ts, type: 'snapshot', phase, measured: { plans: 2, tasks: 4, tokens, cache_read: 7, basis }, estimated: {} });
+// Another Claude profile, or a machine that has no transcripts of this project.
+const elsewhere = (ctx) => ({ env: { CLAUDE_CONFIG_DIR: path.join(ctx.tmp, 'other-profile') } });
+
+test('no transcripts here: a measured calibration.json is kept, --out still writes', () => {
+  const ctx = setup('proj', { transcripts: true });
+  run(ctx, ['calibrate']);
+  const before = onDisk(ctx);
+  addRows(ctx, [snapshot('5', 5000000)]);
+
+  const line = run(ctx, ['record', '--phase', '3'], { ...elsewhere(ctx), json: false });
+  assert.deepEqual(onDisk(ctx), before);
+  assert.equal(line.trim().split('\n').length, 1);
+  assert.match(line, /no transcripts found here; kept the earlier calibration/);
+  const snap = fs.readFileSync(path.join(ctx.cwd, '.planning/musk/ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).at(-1);
+  assert.deepEqual([snap.phase, snap.measured.basis, snap.measured.tokens], ['3', 'none', null], 'nothing was measured now');
+
+  const c = run(ctx, ['calibrate'], elsewhere(ctx));
+  assert.deepEqual([c.basis, c.kept], ['none', true]);
+  assert.deepEqual(onDisk(ctx), before);
+  assert.match(run(ctx, ['calibrate'], { ...elsewhere(ctx), json: false }), /kept the earlier/);
+  fs.mkdirSync(path.join(ctx.tmp, 'other-profile', 'projects', projectSlug(ctx.cwd)), { recursive: true });
+  run(ctx, ['calibrate'], elsewhere(ctx));
+  assert.deepEqual(onDisk(ctx), before, 'an empty transcript dir is no measurement either');
+
+  const out = path.join(ctx.tmp, 'cal.json');
+  run(ctx, ['calibrate', '--out', out], elsewhere(ctx));
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).basis, 'none');
+});
+
+test('no transcripts and no measured file: phases and prices come from the ledger snapshots', () => {
+  const ctx = setup('proj');
+  addRows(ctx, ['1', '2', '3', '4', '5'].map((p) => snapshot(p, Number(p) * 1000000)));
+  const c = run(ctx, ['calibrate']);
+  assert.equal(c.basis, 'none');
+  assert.equal(c.by_phase['2'].tokens_total, 2000000);
+  assert.equal(c.by_milestone['v1.1'].tokens_total, 12000000);
+  assert.equal(c.prices.per_phase.p50, 3000000);
+  assert.equal(c.prices.per_task, null);
+  assert.equal(onDisk(ctx).by_phase['2'].basis, 'snapshot');
+  assert.equal(run(ctx, ['stats', '--phase', '2']).measured.tokens, 2000000);
+});
+
+test('a snapshot larger than what is left of a phase\'s transcripts stands in for them', () => {
+  const ctx = setup('proj', { transcripts: true }); // phase 1: 364k live, phase 2: 280k, phase 3: 6.5k
+  addRows(ctx, [snapshot('1', 3000000), snapshot('1', 200000, '2026-08-09T00:00:00Z'), snapshot('2', 1000), snapshot('3', 9000000, undefined, 'none')]);
+  const c = run(ctx, ['calibrate']);
+  assert.deepEqual([c.by_phase['1'].tokens_total, c.by_phase['1'].basis], [3000000, 'snapshot'], 'the fullest one, not the latest');
+  assert.equal(c.by_phase['1'].by_agent_type['gsd-planner'].tokens_total, 30000, 'the live agents stay visible');
+  assert.deepEqual([c.by_phase['2'].tokens_total, c.by_phase['2'].basis], [280000, undefined]);
+  assert.equal(c.by_phase['3'].tokens_total, 6500, 'an unmeasured snapshot never stands in');
+  assert.equal(c.samples.per_phase, 2, 'phase 1 is one sample');
+  assert.equal(c.totals.tokens, 3500 + 3000 + 4000 + 610000 + 30000 + 9000);
+  assert.equal(run(ctx, ['calibrate', '--since', '2020-01-01']).by_phase['1'].tokens_total, 364000, '--since asks for a part');
+  run(ctx, ['record', '--phase', '1'], { json: false });
+  assert.equal(run(ctx, ['stats', '--phase', '1']).measured.basis, 'snapshot');
+});
+
+test('calibration.json, committed with the project, holds no local path', () => {
+  const ctx = setup('proj', { transcripts: true });
+  run(ctx, ['calibrate']);
+  assert.equal(fs.readFileSync(calFile(ctx), 'utf8').includes(ctx.tmp), false);
+  assert.equal(onDisk(ctx).transcript_dir, undefined);
+});

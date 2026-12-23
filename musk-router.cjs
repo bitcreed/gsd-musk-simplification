@@ -91,6 +91,7 @@ function textStats(s) {
   ].join('\n');
 }
 
+const KEPT = 'no transcripts found here; kept the earlier calibration.json';
 function textCalibration(c, file) {
   const lines = [`calibration (${c.basis}) -> ${file}`];
   if (c.basis === 'harness') lines.push(`${c.sessions} sessions, ${c.subagents} subagents, ${fmtTok(c.totals.tokens)} tokens (+${fmtTok(c.totals.cache_read)} cache read)`);
@@ -396,26 +397,32 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   if (sub === 'calibrate') {
     const c = cal.calibrate(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
     // --out writes elsewhere (e.g. a scratch dir) instead of the project's calibration.json.
-    const file = flags.out ? path.resolve(flags.out) : cal.calibrationPath(stateDir);
-    cal.writeCalibration(d, file, c);
-    if (flags.out) return emit(c, textCalibration(c, file));
+    if (flags.out) {
+      const file = path.resolve(flags.out);
+      cal.writeCalibration(d, file, c);
+      return emit(c, textCalibration(c, file));
+    }
+    const file = cal.calibrationPath(stateDir);
+    const { kept } = cal.saveCalibration(d, stateDir, c);
     // The project's calibration is musk state like the ledger: committed where it was written.
     const commit = commitMusk(d, P, 'docs(musk): calibration');
     const f = paths.foreignDirty(d, P);
-    const text = textCalibration(c, file) + (commit.ok ? '' : ` (musk files not committed: ${commit.reason})`) + (f ? `\n${foreignLine(f)}` : '');
-    return emit({ ...c, commit, ...(f ? { foreign_dirty: f } : {}) }, text);
+    const text = textCalibration(c, file) + (kept ? `\n${KEPT}` : '') + (commit.ok ? '' : ` (musk files not committed: ${commit.reason})`) + (f ? `\n${foreignLine(f)}` : '');
+    return emit({ ...c, ...(kept ? { kept } : {}), commit, ...(f ? { foreign_dirty: f } : {}) }, text);
   }
 
   // stats; `record` is the verify:post step (`stats --record` before 0.5.3: a manifest command
   // may not carry flags, so that form was rejected by conforming hosts).
   if (sub === 'record') flags.record = true;
   let calibration = cal.readCalibration(d, stateDir);
+  let fresh = null; // this run's own measurement, the only one a snapshot records
+  let kept = false;
   const rows = ledger.readLedger(d, stateDir);
   if (flags.record) {
     // [inferred] verify:post refreshes calibration first so the snapshot measures the phase that
     // just finished; it costs CPU seconds, not model tokens.
-    calibration = cal.calibrate(d, P.mainRoot, { rootPlanDir, rows });
-    cal.writeCalibration(d, cal.calibrationPath(stateDir), calibration);
+    fresh = cal.calibrate(d, P.mainRoot, { rootPlanDir, rows });
+    ({ calibration, kept } = cal.saveCalibration(d, stateDir, fresh));
   }
   const { entry, error: mErr } = milestoneEntry();
   if (mErr) return fail(mErr);
@@ -435,7 +442,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const s = computeStats(d, rows, calibration, opts);
   if (flags.record) {
     const where = { ws: sc.ws, milestone: sc.milestone || (ph ? null : index().current(sc.ws || null, null)) };
-    const snap = snapshotRow(s, s.phase ? auditPhase(d, sc.dir, s.phase) : null, calibration, now(), where);
+    const snap = snapshotRow(s, s.phase ? auditPhase(d, sc.dir, s.phase) : null, fresh, now(), where);
     ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, snap));
     // The verify:post step runs this with --raw into the orchestrator's context on every phase,
     // so it prints one line whatever the output mode.
@@ -444,6 +451,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     let line = `musk: net ${fmtQ(s.net)}` + (pending ? `; ${pending} inferred cut(s) unreviewed` : '');
     if (due) line += `. NEXT STEP for the user: ${due.skill} (${due.why}). List it in the next steps you show.`;
     else if (pending) line += ', reviewed by /gsd-musk-retro at milestone end';
+    if (kept) line += `; ${KEPT}`;
     // verify:post: commit this phase's measurements with the rest of the phase's docs.
     const c = commitMusk(d, P, `docs(musk): phase ${s.phase || '?'} measurements`);
     if (!c.ok) line += ` (musk files not committed: ${c.reason})`;

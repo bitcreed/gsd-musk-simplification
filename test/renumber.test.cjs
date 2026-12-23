@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setup, run } = require('./helpers.cjs');
+const { projectSlug } = require('../lib/transcripts.cjs');
 
 const V1 = '## v1.0 Base\n\n- [x] **Phase 1: Setup** - done\n- [x] **Phase 2: Core** - done\n';
 const V2 = (one = ' ') => `# Roadmap: demo
@@ -103,4 +104,19 @@ test('stats --phase leaves out the cuts of the archived phase of the same number
   const s = run(ctx, ['stats', '--phase', '1']);
   assert.deepEqual([s.cuts.applied, s.ambiguous], [1, 1]);
   assert.equal(run(ctx, ['stats', '--phase', '1', '--milestone', 'v1.0']).cuts.applied, 1);
+});
+
+test('calibrate: the archived phase\'s snapshot does not stand in for the new phase\'s transcripts', () => {
+  const { ctx, rows } = restarted();
+  const measured = { plans: 1, tasks: 1, tokens: 9000000, cache_read: 0, basis: 'harness' };
+  rows(old({ type: 'snapshot', measured, estimated: {} }));
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 9000000, 'nothing newer is known');
+  const dir = path.join(ctx.home, '.claude', 'projects', projectSlug(ctx.cwd));
+  fs.mkdirSync(dir, { recursive: true });
+  const usage = { input_tokens: 500, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
+  fs.writeFileSync(path.join(dir, 's1.jsonl'), [
+    { type: 'user', timestamp: '2026-09-01T00:00:00Z', message: { role: 'user', content: '<command-name>/gsd-plan-phase</command-name>\n<command-args>1</command-args>' } },
+    { type: 'assistant', timestamp: '2026-09-01T00:00:01Z', message: { id: 'm1', role: 'assistant', content: [], usage } },
+  ].map((l) => JSON.stringify(l) + '\n').join(''));
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 500);
 });

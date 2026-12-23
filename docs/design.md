@@ -123,7 +123,7 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
 | `phase-check` | `--phase N [--json]` | `recorded` when the ledger has a pass row for N (or, for older ledgers, a discuss:pre cut or lean-lane row), or N's CONTEXT.md mentions musk. A row of an earlier milestone's phase N does not count. Otherwise prints the plan-time pass (scope cuts proposed only) and the `pass` command to finish with. Non-numeric phase or `musk.enabled: false` → no-op. |
 | `milestone-check` | `[--phase N] [--milestone vX.Y] [--json]` | `{milestone, phases, phases_started, marker, marker_exists, notes, pass_due, config}` — `config` holds the `musk.*` settings in effect (project over defaults), so skills never look them up separately. `pass_due` is true when the marker does not exist, the pass is enabled and a phase is left to trim: one with no CONTEXT.md or PLAN.md that ROADMAP.md does not tick `[x]`. `notes` say how the milestone was recognized. `--phase`: the milestone of the scope that owns the phase; `--milestone`: that milestone, archived ones included (its `marker` slug names the retro file too). `ws` when the scope is a workstream. |
 | `audit` | `--phase N [--milestone vX.Y] [--json]` | Deterministic plan metrics for the phase: plans, tasks per plan, waves, files per plan, `merge_candidates` (same wave or linear chain, disjoint-or-overlapping files; a group's combined task count stays ≤ 3, except two plans of ≤ 2 tasks each, which the planner rule merges anyway), `total_tasks`, `quick_eligible` (total_tasks ≤ 3 and one plan's worth). |
-| `calibrate` | `[--since <ISO>] [--out <file>] [--json]` | Read Claude Code transcripts for this project only; write `calibration.json` and commit `.planning/musk/` like `commit` does (JSON `commit: {ok, reason}`; text notes only a failure). `--out` writes elsewhere and commits nothing. |
+| `calibrate` | `[--since <ISO>] [--out <file>] [--json]` | Read Claude Code transcripts for this project only; write `calibration.json` and commit `.planning/musk/` like `commit` does (JSON `commit: {ok, reason}`; text notes only a failure). Without transcripts a measured file is kept (JSON `kept: true`). `--out` always writes, elsewhere, and commits nothing. |
 | `stats` | `[--phase N] [--milestone vX.Y] [--workstream W] [--json] [--record]` | Report counts, add-back ratio, estimated gross savings (p25/p50/p75), pass cost, net. `--milestone` sums that milestone's cuts and phase costs (`measured`) and counts cuts that may be its own but are `ambiguous`. `--phase` counts only the rows of that phase's own scope and milestone; older rows that may be another's are `ambiguous`. `--record` appends a `snapshot` row. |
 | `record` | | The `verify:post` step: refresh calibration, append a `snapshot` row, commit `.planning/musk/`, print one line. Same as `stats --record` (manifest commands may not carry flags). |
 | `commit` | `[--message]` | The `execute:post` step (phase execution, `/gsd-quick --full`): commit `.planning/musk/` through `gsd-tools query commit`. Skips when the invoking checkout's effective `commit_docs` is `false` (workstream config over the root, as gsd-core merges them). Reports musk files left dirty in the main checkout (see Location). |
@@ -160,9 +160,15 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
   key and is counted in a note. An agent whose own description or prompt names a phase nobody has
   is dropped, never given its parent's phase. `by_milestone` sums each milestone's phases:
   `{version: {ws, phases, tokens_total, cache_read_total}}`.
-- A phase with no transcript data (Claude Code prunes old transcripts) takes its latest snapshot's
-  `measured` totals, marked `basis: "snapshot"`; a snapshot records only the phase's own transcript
-  totals, never a snapshot-derived figure.
+- Claude Code prunes transcripts by session age, so a phase loses them bit by bit. The fullest
+  `measured` total its snapshots recorded stands in, marked `basis: "snapshot"`, when it exceeds what
+  the transcripts still show (with `--since`: when they show nothing); `by_agent_type` keeps the
+  live agents. A snapshot records only the phase's own transcript totals, never a snapshot-derived
+  figure, and one of an earlier milestone's phase of the same number does not replace live data.
+- A run that finds no transcripts (another `$CLAUDE_CONFIG_DIR`, another machine) has `basis: "none"`
+  and builds phases and prices from the snapshots. It never overwrites a measured
+  `calibration.json`: `calibrate` and `record` keep that file and say so.
+- `calibration.json` is committed with `.planning/`, so it holds no local path.
 - Attribute main-session tokens to the GSD command in effect (`<command-name>/gsd-…` user
   messages or a `Skill` call), to catch orchestrator cost per phase. A musk run is bounded: it
   ends after its `musk commit` call (also one in an agent it spawned: the run ends when that agent
