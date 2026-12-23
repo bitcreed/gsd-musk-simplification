@@ -30,18 +30,55 @@ const scopes = require('./lib/scopes.cjs');
 // gsd-tools consumes `--ws` itself (into GSD_WORKSTREAM), so `--workstream` is the spelling that
 // reaches musk through gsd_run; both are accepted.
 const VALUE_FLAGS = new Set(['class', 'unit', 'ref', 'reason', 'phase', 'point', 'status', 'qty', 'since', 'out', 'message', 'milestone', 'ws', 'workstream']);
-const SUBS = ['commit', 'record', 'log', 'reinstate', 'confirm', 'attribute', 'list', 'pass', 'phase-check', 'milestone-check', 'audit', 'calibrate', 'stats'];
+const BOOL_FLAGS = new Set(['json', 'raw', 'inferred', 'record', 'help']);
+// Every subcommand takes these: gsd-core runs the step hooks as `musk <sub> --phase "N" --raw`.
+const COMMON_FLAGS = ['phase', 'raw', 'json', 'ws', 'workstream', 'help'];
+// Subcommand -> its arguments, as `musk help` prints them. The flags named here (and the common
+// ones) are the ones it accepts.
+const USAGE = {
+  commit: '[--message <text>]',
+  record: '--phase <N> [--milestone <v>]',
+  log: '--class <scope|impl|ceremony> --unit <unit> --ref <text> --reason <text> [--phase <N|quick:<id>>] [--milestone <v>] [--point <hook>] [--status <applied|proposed|rejected>] [--qty <n>] [--inferred]',
+  reinstate: '<id> --reason <text>',
+  confirm: '<id>... [--reason <text>]',
+  attribute: '<id>... --milestone <v> [--workstream <name>]',
+  list: '[--phase <N|quick[:<id>]>] [--class <class>] [--milestone <v>] [--workstream <name>] [--json]',
+  pass: '--phase <N> [--milestone <v>] [--point <hook>]',
+  'phase-check': '--phase <N> [--json]',
+  'milestone-check': '[--phase <N>] [--milestone <v>] [--workstream <name>] [--json]',
+  audit: '--phase <N> [--milestone <v>] [--json]',
+  calibrate: '[--since <ISO date>] [--out <file>] [--json]',
+  stats: '[--phase <N>] [--milestone <v>] [--workstream <name>] [--record] [--json]',
+  help: '',
+};
+const SUBS = Object.keys(USAGE);
+const flagsOf = (sub) => new Set([...COMMON_FLAGS, ...[...USAGE[sub].matchAll(/--([a-z]+)/g)].map((m) => m[1])]);
+const usage = (sub) => `musk ${sub} ${USAGE[sub]}`.trim();
+// Step hooks (onError: skip): a rejected argument would silently stop the ledger commits, so they
+// ignore flags they do not know and take a --phase without a value (an unset variable) as none.
+const HOOKS = new Set(['commit', 'record']);
 
-function parseArgs(argv) {
+// -> { flags, pos, error }. With `sub`, only that subcommand's flags are allowed.
+function parseArgs(argv, sub) {
   const flags = {};
   const pos = [];
+  const allowed = SUBS.includes(sub) ? flagsOf(sub) : null;
+  const nameOf = (a) => (/^--([^=]+)/.exec(a) || [])[1];
+  const isFlag = (a) => a.startsWith('--') && (VALUE_FLAGS.has(nameOf(a)) || BOOL_FLAGS.has(nameOf(a)));
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
+    const name = nameOf(a);
     const eq = a.indexOf('=');
-    const name = a.slice(2, eq === -1 ? undefined : eq);
-    if (eq !== -1) flags[name] = a.slice(eq + 1);
-    else if (VALUE_FLAGS.has(name)) flags[name] = argv[++i];
+    if (allowed && !allowed.has(name) && !HOOKS.has(sub)) {
+      return { flags, pos, error: `unknown flag --${name} for ${sub}; usage: ${usage(sub)}` };
+    }
+    if (VALUE_FLAGS.has(name)) {
+      if (eq !== -1) flags[name] = a.slice(eq + 1);
+      else if (i + 1 < argv.length && !isFlag(argv[i + 1])) flags[name] = argv[++i];
+      else if (name === 'phase' && HOOKS.has(sub)) flags.phase = '';
+      else return { flags, pos, error: `--${name} needs a value (--${name}=<text> for one that starts with --)` };
+    } else if (eq !== -1 && BOOL_FLAGS.has(name)) return { flags, pos, error: `--${name} takes no value` };
     else flags[name] = true;
   }
   return { flags, pos };
@@ -156,8 +193,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     if (typeof error === 'function') return error(`musk: ${msg}`);
     throw new Error(`musk: ${msg}`);
   };
-  const { flags, pos } = parseArgs((args || []).slice(2));
-  const sub = (args || [])[1];
+  const sub = /^(--help|-h)$/.test((args || [])[1]) ? 'help' : (args || [])[1];
+  const { flags, pos, error: argError } = parseArgs((args || []).slice(2), sub);
   const json = Boolean(raw || flags.json || flags.raw);
   const root = cwd || process.cwd();
   // planDir: planning reads (this checkout + workstream). stateDir: musk's ledger, calibration and
@@ -179,6 +216,11 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const emit = (obj, text) => d.stdout((json ? JSON.stringify(obj, null, 2) : text) + '\n');
 
   if (!SUBS.includes(sub)) return fail(`unknown subcommand ${JSON.stringify(sub)}; expected one of ${SUBS.join(', ')}`);
+  if (sub === 'help' || flags.help) {
+    const text = (sub === 'help' ? SUBS.filter((x) => x !== 'help') : [sub]).map(usage).join('\n');
+    return emit({ usage: text }, text);
+  }
+  if (argError) return fail(argError);
 
   // Scopes: the root, live and archived workstreams (lib/scopes.cjs), read once on first use.
   let idx = null;
@@ -188,9 +230,10 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   // A phase command works on the scope that owns the phase (hooks run without --ws).
   const scopeFor = (phase) => scopes.phaseScope(d, P, phase);
   const wsFlag = flags.ws !== undefined ? flags.ws : flags.workstream;
+  if (wsFlag && !index().byWs.has(wsFlag)) return fail(`no workstream ${wsFlag} (${[...index().byWs.keys()].filter(Boolean).join(', ') || 'this project has none'})`);
   // --milestone -> its index entry; null without the flag; an error when unknown or ambiguous.
   const milestoneEntry = () => {
-    if (!flags.milestone || flags.milestone === true) return { entry: null };
+    if (!flags.milestone) return { entry: null };
     let hit = index().find(flags.milestone, wsFlag === undefined ? undefined : (wsFlag || null));
     if (hit.length > 1 && P.ws && hit.some((m) => m.ws === P.ws)) hit = hit.filter((m) => m.ws === P.ws);
     if (!hit.length) return { error: `no milestone ${flags.milestone}${wsFlag ? ` in workstream ${wsFlag}` : ''}` };
@@ -276,7 +319,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   if (sub === 'attribute') {
     // Append-only: places cuts in a milestone (and its workstream) after the fact.
     if (!pos.length) return fail('usage: musk attribute <id>... --milestone <version> [--workstream <name>]');
-    if (!flags.milestone || flags.milestone === true) return fail('--milestone is required');
+    if (!flags.milestone) return fail('--milestone is required');
     const { entry, error: mErr } = milestoneEntry();
     if (mErr) return fail(mErr);
     const { added, error: err } = ledger.withLock(d, stateDir, () => {
@@ -296,6 +339,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'list') {
+    if (flags.class && !ledger.UNITS[flags.class]) return fail(`--class must be one of ${Object.keys(ledger.UNITS).join('|')}`);
     const { phase, quick } = flags.phase !== undefined ? ledger.parsePhase(flags.phase) : {};
     const { entry, error: mErr } = milestoneEntry();
     if (mErr) return fail(mErr);
@@ -395,6 +439,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'calibrate') {
+    if (flags.since !== undefined && Number.isNaN(Date.parse(flags.since))) return fail('--since must be an ISO date');
     const c = cal.calibrate(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
     // --out writes elsewhere (e.g. a scratch dir) instead of the project's calibration.json.
     if (flags.out) {

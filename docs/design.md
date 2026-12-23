@@ -127,6 +127,12 @@ All output is plain text unless `--json` (or `raw`) is given, then a single JSON
 | `stats` | `[--phase N] [--milestone vX.Y] [--workstream W] [--json] [--record]` | Report counts, add-back ratio, estimated gross savings (p25/p50/p75), pass cost, net. `--milestone` sums that milestone's cuts and phase costs (`measured`) and counts cuts that may be its own but are `ambiguous`. `--phase` counts only the rows of that phase's own scope and milestone; older rows that may be another's are `ambiguous`. `--record` appends a `snapshot` row. |
 | `record` | | The `verify:post` step: refresh calibration, append a `snapshot` row, commit `.planning/musk/`, print one line. Same as `stats --record` (manifest commands may not carry flags). |
 | `commit` | `[--message]` | The `execute:post` step (phase execution, `/gsd-quick --full`): commit `.planning/musk/` through `gsd-tools query commit`. Skips when the invoking checkout's effective `commit_docs` is `false` (workstream config over the root, as gsd-core merges them). Reports musk files left dirty in the main checkout (see Location). |
+| `help` | | The arguments of every subcommand; `<sub> --help` for one. |
+
+A flag a subcommand does not know, a flag without its value and an unknown workstream are errors, so
+a slip never reaches the append-only ledger. `commit` and `record` ignore unknown flags and take a
+missing `--phase` as none: a rejected step hook is skipped, and its commit with it. Every subcommand
+accepts `--phase`, `--raw`, `--json`, `--ws` and `--workstream`.
 
 ### Calibration (Claude Code runtime)
 

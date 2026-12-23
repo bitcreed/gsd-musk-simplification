@@ -82,7 +82,8 @@
         "milestone-check",
         "audit",
         "calibrate",
-        "stats"
+        "stats",
+        "help"
       ]
     }
   ],
