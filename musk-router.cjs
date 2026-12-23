@@ -128,7 +128,8 @@ function textStats(s) {
   ].join('\n');
 }
 
-const KEPT = 'no transcripts found here; kept the earlier calibration.json';
+const keptText = (c, since) => (c.messages ? 'fewer transcripts here than the earlier calibration.json measured; kept it'
+  : `no transcripts ${since ? `since ${since}` : 'found here'}; kept the earlier calibration.json`);
 function textCalibration(c, file) {
   const lines = [`calibration (${c.basis}) -> ${file}`];
   if (c.basis === 'harness') lines.push(`${c.sessions} sessions, ${c.subagents} subagents, ${fmtTok(c.totals.tokens)} tokens (+${fmtTok(c.totals.cache_read)} cache read)`);
@@ -239,7 +240,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const keyOf = (r) => scopes.rowKey(index(), r);
   // A phase command works on the scope that owns the phase (hooks run without --ws).
   const scopeFor = (phase) => scopes.phaseScope(d, P, phase);
-  const wsFlag = flags.ws !== undefined ? flags.ws : flags.workstream;
+  let wsFlag = flags.ws !== undefined ? flags.ws : flags.workstream;
+  if (wsFlag === 'root' && !index().byWs.has('root')) wsFlag = ''; // the root, as errors name it
   if (wsFlag && !index().byWs.has(wsFlag)) return fail(`no workstream ${wsFlag} (${[...index().byWs.keys()].filter(Boolean).join(', ') || 'this project has none'})`);
   // --milestone -> its index entry; null without the flag; an error when unknown or ambiguous.
   const milestoneEntry = () => {
@@ -450,7 +452,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
 
   if (sub === 'calibrate') {
     if (flags.since !== undefined && Number.isNaN(Date.parse(flags.since))) return fail('--since must be an ISO date');
-    const c = cal.calibrate(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
+    const m = cal.measure(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
+    const c = m.calibration;
     // --out writes elsewhere (e.g. a scratch dir) instead of the project's calibration.json.
     if (flags.out) {
       const file = path.resolve(flags.out);
@@ -458,11 +461,11 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
       return emit(c, textCalibration(c, file));
     }
     const file = cal.calibrationPath(stateDir);
-    const { kept } = cal.saveCalibration(d, stateDir, c);
+    const { kept } = cal.saveCalibration(d, stateDir, m);
     // The project's calibration is musk state like the ledger: committed where it was written.
     const commit = commitMusk(d, P, 'docs(musk): calibration');
     const f = paths.foreignDirty(d, P);
-    const text = textCalibration(c, file) + (kept ? `\n${KEPT}` : '') + (commit.ok ? '' : ` (musk files not committed: ${verdictText(commit)})`) + (f ? `\n${foreignLine(f)}` : '');
+    const text = textCalibration(c, file) + (kept ? `\n${keptText(c, flags.since)}` : '') + (commit.ok ? '' : ` (musk files not committed: ${verdictText(commit)})`) + (f ? `\n${foreignLine(f)}` : '');
     return emit({ ...c, ...(kept ? { kept } : {}), commit, ...(f ? { foreign_dirty: f } : {}) }, text);
   }
 
@@ -476,8 +479,9 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   if (flags.record) {
     // [inferred] verify:post refreshes calibration first so the snapshot measures the phase that
     // just finished; it costs CPU seconds, not model tokens.
-    fresh = cal.calibrate(d, P.mainRoot, { rootPlanDir, rows });
-    ({ calibration, kept } = cal.saveCalibration(d, stateDir, fresh));
+    const m = cal.measure(d, P.mainRoot, { rootPlanDir, rows });
+    fresh = m.calibration;
+    ({ calibration, kept } = cal.saveCalibration(d, stateDir, m));
   }
   const { entry, error: mErr } = milestoneEntry();
   if (mErr) return fail(mErr);
@@ -509,8 +513,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     let line = `musk: net ${fmtQ(s.net)}` + (pending ? `; ${pending} inferred cut(s) unreviewed` : '');
     if (due) line += `. NEXT STEP for the user: ${due.skill} (${due.why}). List it in the next steps you show.`;
     else if (pending) line += ', reviewed by /gsd-musk-retro at milestone end';
-    if (!ph) line += '; no phase given, so no snapshot: pass --phase <N>';
-    if (kept) line += `; ${KEPT}`;
+    if (!ph) line += flags.phase ? `; ${flags.phase} is not a phase number, so no snapshot` : '; no phase given, so no snapshot: pass --phase <N>';
+    if (kept) line += `; ${keptText(fresh)}`;
     // verify:post: commit this phase's measurements with the rest of the phase's docs.
     const c = commitMusk(d, P, ph ? `docs(musk): phase ${ph} measurements` : 'docs(musk): calibration');
     if (!c.ok) line += ` (musk files not committed: ${verdictText(c)})`;

@@ -135,6 +135,62 @@ test('no transcripts here: a measured calibration.json is kept, --out still writ
   assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).basis, 'none');
 });
 
+// One /gsd-verify-work session of `tokens` for phase 3 in another profile; `id`: its message.
+function otherSession(ctx, tokens, id = 'other_1', n = 1) {
+  const dir = path.join(ctx.tmp, 'other-profile', 'projects', projectSlug(ctx.cwd));
+  fs.mkdirSync(dir, { recursive: true });
+  const usage = { input_tokens: tokens, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
+  fs.writeFileSync(path.join(dir, `${id}.jsonl`), [
+    { type: 'user', timestamp: '2026-09-02T00:00:00Z', message: { role: 'user', content: '<command-name>/gsd-verify-work</command-name>\n<command-args>3</command-args>' } },
+    ...Array.from({ length: n }, (_, i) => ({ type: 'assistant', timestamp: `2026-09-02T00:01:${String(i).padStart(2, '0')}Z`, message: { id: `${id}_${i}`, role: 'assistant', content: [], usage } })),
+  ].map((l) => JSON.stringify(l) + '\n').join(''));
+}
+
+test('a few sessions of another profile add their phases to a fuller calibration.json, never replace it', () => {
+  const ctx = setup('proj', { transcripts: true });
+  run(ctx, ['calibrate']);
+  const before = onDisk(ctx);
+  otherSession(ctx, 4000);
+  const line = run(ctx, ['record', '--phase', '3'], { ...elsewhere(ctx), json: false });
+  assert.deepEqual(onDisk(ctx), before);
+  assert.match(line, /fewer transcripts here than the earlier calibration\.json measured; kept it/);
+  assert.equal(line.trim().split('\n').length, 1);
+
+  otherSession(ctx, 90000);
+  assert.equal(run(ctx, ['calibrate'], elsewhere(ctx)).kept, true);
+  const merged = onDisk(ctx);
+  assert.equal(merged.by_phase['3'].tokens_total, 90000, 'the phase that was worked on here');
+  assert.deepEqual([merged.by_phase['1'], merged.prices, merged.messages], [before.by_phase['1'], before.prices, before.messages]);
+  assert.equal(merged.by_milestone['v1.1'].tokens_total, before.by_milestone['v1.1'].tokens_total + 90000 - 6500);
+
+  // Back in the first profile, its own transcripts win again, also when some were pruned since.
+  fs.rmSync(path.join(ctx.home, '.claude', 'projects', projectSlug(ctx.cwd), 'sess-1', 'subagents', 'agent-e5.jsonl'));
+  const own = run(ctx, ['calibrate']);
+  assert.equal(own.kept, undefined);
+  assert.ok(own.messages < before.messages);
+  assert.equal(onDisk(ctx).messages, own.messages);
+
+  // Once the other profile has more, it takes over. A file without last_message (an earlier
+  // version's) is replaced by any scan with at least half of its messages.
+  otherSession(ctx, 10, 'other_1', own.messages);
+  assert.equal(run(ctx, ['calibrate'], elsewhere(ctx)).kept, undefined);
+  const { last_message: last, ...old } = before;
+  assert.ok(last);
+  for (const [n, kept] of [[Math.ceil(before.messages / 2), undefined], [Math.ceil(before.messages / 2) - 1, true]]) {
+    fs.writeFileSync(calFile(ctx), JSON.stringify(old));
+    otherSession(ctx, 10, 'other_1', n);
+    assert.equal(run(ctx, ['calibrate'], elsewhere(ctx)).kept, kept, `${n} of ${before.messages}`);
+  }
+});
+
+test('calibrate --since after the last session says so instead of blaming the project', () => {
+  const ctx = setup('proj', { transcripts: true });
+  run(ctx, ['calibrate']);
+  const text = run(ctx, ['calibrate', '--since', '2030-01-01'], { json: false });
+  assert.match(text, /no transcripts since 2030-01-01; kept the earlier calibration\.json/);
+  assert.doesNotMatch(text, /no Claude Code transcripts for this project|no transcripts found here/);
+});
+
 test('no transcripts and no measured file: phases and prices come from the ledger snapshots', () => {
   const ctx = setup('proj');
   addRows(ctx, ['1', '2', '3', '4', '5'].map((p) => snapshot(p, Number(p) * 1000000)));
@@ -161,6 +217,28 @@ test('a snapshot larger than what is left of a phase\'s transcripts stands in fo
   assert.equal(run(ctx, ['calibrate', '--since', '2020-01-01']).by_phase['1'].tokens_total, 364000, '--since asks for a part');
   run(ctx, ['record', '--phase', '1'], { json: false });
   assert.equal(run(ctx, ['stats', '--phase', '1']).measured.basis, 'snapshot');
+});
+
+test('an executed phase stays a sample when a snapshot without plans stands in for it', () => {
+  const ctx = setup('proj', { transcripts: true });
+  const snap = snapshot('1', 3000000);
+  addRows(ctx, [{ ...snap, measured: { ...snap.measured, plans: 0 } }]);
+  const c = run(ctx, ['calibrate']);
+  assert.deepEqual([c.by_phase['1'].basis, c.samples.per_phase], ['snapshot', 2]);
+});
+
+test('a snapshot from before an attribution fix stands in only for transcripts that are gone', () => {
+  const ctx = setup('proj', { transcripts: true }); // sessions of 2026-09-01
+  const late = '2026-09-02T00:00:00Z';
+  addRows(ctx, [snapshot('1', 3000000, late)]);
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 364000, 'it may hold tokens that are not the phase\'s');
+  addRows(ctx, [{ ...snapshot('1', 2000000, late), attribution: 2 }]);
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 2000000, 'pruned since');
+  addRows(ctx, [snapshot('1', 1000, '2026-08-01T00:00:00Z')]);
+  assert.equal(run(ctx, ['calibrate']).by_phase['1'].tokens_total, 3000000, 'an even earlier one saw transcripts that are gone');
+  run(ctx, ['record', '--phase', '3'], { json: false });
+  const snap = fs.readFileSync(path.join(ctx.cwd, '.planning/musk/ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).at(-1);
+  assert.deepEqual([snap.attribution, snap.measured.tokens], [2, 6500]);
 });
 
 test('calibration.json, committed with the project, holds no local path', () => {

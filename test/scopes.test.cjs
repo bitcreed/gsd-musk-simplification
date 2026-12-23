@@ -225,6 +225,19 @@ test('a phase with no transcript data keeps the cost its snapshots measured', ()
   // A snapshot never re-records a snapshot-derived figure as a measurement of its own.
   run(ctx, ['record', '--phase', '1'], { json: false });
   assert.deepEqual(ledgerOf(ctx).at(-1).measured.basis, 'none');
+  // Phase 7 is alpha's and beta's: a row naming neither replaces no live data.
+  appendRows(ctx, [{ ...snap(9000000, '2026-08-01T00:00:00Z'), phase: '7', attribution: 2 }]);
+  assert.equal(run(ctx, ['calibrate']).by_phase['7'].tokens_total, 50);
+});
+
+test('--workstream root names the root scope, unless a workstream has that name', () => {
+  const ctx = setup('multi');
+  run(ctx, cut(['--phase', '4']));
+  run(ctx, cut(['--phase', '5']));
+  assert.deepEqual(run(ctx, ['list', '--workstream', 'root']).map((c) => c.phase), ['4']);
+  assert.equal(run(ctx, ['stats', '--workstream', 'root']).cuts.applied, 1);
+  fs.mkdirSync(path.join(ctx.cwd, '.planning/workstreams/root'));
+  assert.deepEqual(run(ctx, ['list', '--workstream', 'root']), []);
 });
 
 test('--milestone, --ws and --workstream take values', () => {
