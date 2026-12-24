@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-24)
 
 - **Measured costs are not lost.** `record` and `calibrate` no longer replace a measured
   `calibration.json` when they find no transcripts, or other and fewer ones (another Claude profile or
