@@ -15,6 +15,11 @@ test('priors: the 2026-11-27 refresh (docs/stats.md)', () => {
 test('pricing table', () => {
   const p = effectivePrices(null); // priors
   assert.equal(priceCut({ unit: 'flag', qty: 2 }, p).p50, 2 * P.per_task);
+  for (const unit of ['file', 'flag', 'test', 'doc']) {
+    assert.equal(priceCut({ unit, qty: 5 }, p).p50, 5 * P.per_task, unit);
+    assert.equal(priceCut({ unit, qty: 400 }, p).p50, 5 * P.per_task, unit);
+  }
+  assert.equal(priceCut({ unit: 'task', qty: 12 }, p).p50, 12 * P.per_task);
   assert.equal(priceCut({ unit: 'criterion' }, p).p50, Math.round(P.per_phase * 0.06));
   assert.equal(priceCut({ unit: 'feature', point: 'plan:pre' }, p).p50, P.per_task);
   assert.equal(priceCut({ unit: 'feature', point: 'discuss:pre' }, p).p50, P.per_req);

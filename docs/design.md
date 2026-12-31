@@ -228,7 +228,8 @@ accepts `--phase`, `--raw`, `--json`, `--ws` and `--workstream`.
 
 | Unit | Price |
 |---|---|
-| `task`, `test`, `doc`, `file`, `flag`, `abstraction`, `layer`, `dep` | `per_task × qty` (a file/flag/layer/dep counted as one task's worth unless the row gives `qty`) |
+| `task`, `abstraction`, `layer`, `dep` | `per_task × qty` |
+| `test`, `doc`, `file`, `flag` | `per_task × qty`, at most 5 per row: a large count of these is no measure of work |
 | `req`, `feature` (scope) | `per_req × qty` |
 | `feature` logged at `plan:pre` | `per_task × qty`: a left-out feature is about a task of work |
 | `criterion` | `per_phase × 0.06 × qty`: one of a median 5 criteria per phase × the executor's 31% share of GSD tokens; the phase's fixed ceremony stays |
