@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 (2026-12-31)
+
+- **A large `--qty` no longer inflates the savings.** One row of `test`, `doc`, `file` or `flag` cuts is
+  priced as at most 5 tasks; `stats` totals of ledgers with larger rows drop. The rows stay as logged, and
+  the planner is told that `qty` counts pieces of work, not generated files.
+
 ## 0.7.0 (2026-12-24)
 
 - **Measured costs are not lost.** `record` and `calibrate` no longer replace a measured
