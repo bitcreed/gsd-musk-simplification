@@ -1,14 +1,8 @@
 'use strict';
 
 /**
- * musk-router.cjs — `gsd-tools musk <sub>` command family.
- *
- * routeMuskCommand({ args, cwd, raw, error, deps }): args[0] === 'musk', args[1] = subcommand.
- * Synchronous (the gsd-tools dispatcher rejects Promise-returning routers). Output is plain text,
- * or a single JSON document when --json / --raw / `raw` is given.
- *
- * deps (all optional, for tests): fs, homedir(), now(), stdout(str), capRoot, and for the ledger
- * lock pid, hostname(), pidAlive(pid).
+ * The `gsd-tools musk <sub>` command family. Synchronous: the dispatcher rejects
+ * Promise-returning routers.
  */
 
 const fs = require('node:fs');
@@ -27,14 +21,12 @@ const { muskConfig } = require('./lib/config.cjs');
 const paths = require('./lib/paths.cjs');
 const scopes = require('./lib/scopes.cjs');
 
-// gsd-tools consumes `--ws` itself (into GSD_WORKSTREAM), so `--workstream` is the spelling that
-// reaches musk through gsd_run; both are accepted.
+// gsd-tools consumes `--ws` itself, so `--workstream` is what reaches musk; both are accepted.
 const VALUE_FLAGS = new Set(['class', 'unit', 'ref', 'reason', 'phase', 'point', 'status', 'qty', 'since', 'out', 'message', 'milestone', 'ws', 'workstream']);
 const BOOL_FLAGS = new Set(['json', 'raw', 'inferred', 'record', 'help']);
-// Every subcommand takes these: gsd-core runs the step hooks as `musk <sub> --phase "N" --raw`.
+// gsd-core runs step hooks as `musk <sub> --phase "N" --raw`.
 const COMMON_FLAGS = ['phase', 'raw', 'json', 'ws', 'workstream', 'help'];
-// Subcommand -> its arguments, as `musk help` prints them. The flags named here (and the common
-// ones) are the ones it accepts.
+// The flags named here and the common ones are all that is accepted.
 const USAGE = {
   commit: '[--message <text>]',
   record: '--phase <N> [--milestone <v>]',
@@ -54,11 +46,11 @@ const USAGE = {
 const SUBS = Object.keys(USAGE);
 const flagsOf = (sub) => new Set([...COMMON_FLAGS, ...[...USAGE[sub].matchAll(/--([a-z]+)/g)].map((m) => m[1])]);
 const usage = (sub) => `musk ${sub} ${USAGE[sub]}`.trim();
-// Step hooks (onError: skip): a rejected argument would silently stop the ledger commits, so they
-// ignore flags they do not know and take a --phase without a value (an unset variable) as none.
+// Step hooks skip on error, which would silently stop ledger commits: they ignore unknown flags and
+// take a bare --phase as none.
 const HOOKS = new Set(['commit', 'record']);
 
-// -> { flags, pos, error }. With `sub`, only that subcommand's flags are allowed.
+// With `sub`, only its flags are allowed.
 function parseArgs(argv, sub) {
   const flags = {};
   const pos = [];
@@ -94,7 +86,7 @@ function makeDeps(deps = {}) {
     env: deps.env || process.env,
     git: deps.git,
     commit: deps.commit || gsdCommit,
-    // ledger lock owner identity and liveness (lib/ledger.cjs defaults to the real ones)
+    // Lock owner identity and liveness.
     pid: deps.pid,
     hostname: deps.hostname,
     pidAlive: deps.pidAlive,
@@ -139,9 +131,8 @@ function textCalibration(c, file) {
   return lines.join('\n');
 }
 
-// Commit musk's own files the way every GSD step commits its docs: through `gsd-tools query
-// commit`, which applies commit_docs and skips cleanly when there is nothing to commit. It can
-// exit 0 and still report a failure, so the verdict comes from its JSON `reason`.
+// Commits via `gsd-tools query commit`, which honors commit_docs. It can exit 0 and still fail, so
+// the verdict is its JSON `reason`.
 const COMMIT_OK = /^(committed|nothing_to_commit|skipped_)/;
 function gsdCommit(cwd, message, files) {
   const main = require.main && require.main.filename;
@@ -151,13 +142,12 @@ function gsdCommit(cwd, message, files) {
   return commitVerdict(r.status, `${r.stdout || ''}`, `${r.stderr || ''}`, r.error);
 }
 
-// The line of stderr that names the cause: the `Error:` one of a node crash (which ends in node's
-// version banner), else the last.
+// A node crash ends in a version banner, so prefer the `Error:` line.
 const errorLine = (stderr) => {
   const lines = stderr.split('\n').map((l) => l.trim()).filter((l) => l && !/^Node\.js v\d/.test(l));
   return lines.find((l) => /^\w*Error\b.*:/.test(l)) || lines.pop();
 };
-// `spawnError`: the child never ran or was stopped (a timeout).
+// `spawnError`: the child never ran or timed out.
 function commitVerdict(status, stdout, stderr = '', spawnError = null) {
   let res = null;
   try { res = JSON.parse(stdout); } catch { /* text mode */ }
@@ -167,13 +157,10 @@ function commitVerdict(status, stdout, stderr = '', spawnError = null) {
   return error ? { ok, reason, error } : { ok, reason };
 }
 
-// A commit verdict in one line, its cause included.
 const verdictText = (c) => (c.ok || !c.error ? c.reason : `${c.reason}: ${String(c.error).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
 
-// commit_docs as the INVOKING checkout sets it. musk state may be committed in the main checkout
-// (a worktree without .planning), where gsd-tools sees the main checkout's policy; a worktree or
-// workstream that turned docs commits off must not have musk commit them anyway. Resolved as gsd-core's loadConfig does: the workstream
-// config deep-merged over the root one, then the flat key before `planning.commit_docs`.
+// The invoking checkout's commit_docs decides, even when state is committed in the main checkout.
+// Resolved as gsd-core's loadConfig: workstream over root, flat key before `planning.commit_docs`.
 function deepMerge(base, over) {
   const out = { ...base };
   for (const [k, v] of Object.entries(over)) {
@@ -208,19 +195,16 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const { flags, pos, error: argError } = parseArgs((args || []).slice(2), sub);
   const json = Boolean(raw || flags.json || flags.raw);
   const root = cwd || process.cwd();
-  // planDir: planning reads (this checkout + workstream). stateDir: musk's ledger, calibration and
-  // markers, in this checkout's .planning like GSD's own docs (lib/paths.cjs).
   const P = paths.resolve(d, root);
   const { planDir, stateDir, rootPlanDir } = P;
-  // A linked worktree (an isolated agent) is merged and reaped by someone else, who never sweeps
-  // up its uncommitted files: each ledger write is committed on the worktree's branch at once.
+  // A worktree is reaped by someone else who won't sweep uncommitted files: commit each write at
+  // once.
   const wtCommit = (what) => {
     if (!P.linked) return '';
     const c = commitMusk(d, P, `docs(musk): ${what}`);
     return c.ok ? '' : ` (musk files not committed: ${verdictText(c)})`;
   };
-  // Commands that print a commit verdict also name musk files left dirty in the main checkout,
-  // where a command of the same run may have written (issue #1); "committed" must not hide them.
+  // "committed" must not hide dirty musk files in the main checkout.
   const foreignLine = (f) => `musk: uncommitted musk files in ${f.checkout}: ${f.files.join(', ')}. Commit them from that checkout (gsd_run musk commit).`;
   const idOpts = { suffix: P.linked ? ledger.idSuffix(d) : null };
   const now = () => d.now().toISOString();
@@ -233,17 +217,16 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
   if (argError) return fail(argError);
 
-  // Scopes: the root, live and archived workstreams (lib/scopes.cjs), read once on first use.
   let idx = null;
   const index = () => idx || (idx = scopes.buildIndex(d, rootPlanDir));
   const place = (r) => scopes.place(index(), r);
   const keyOf = (r) => scopes.rowKey(index(), r);
-  // A phase command works on the scope that owns the phase (hooks run without --ws).
+  // Hooks run without --ws.
   const scopeFor = (phase) => scopes.phaseScope(d, P, phase);
   let wsFlag = flags.ws !== undefined ? flags.ws : flags.workstream;
-  if (wsFlag === 'root' && !index().byWs.has('root')) wsFlag = ''; // the root, as errors name it
+  if (wsFlag === 'root' && !index().byWs.has('root')) wsFlag = '';
   if (wsFlag && !index().byWs.has(wsFlag)) return fail(`no workstream ${wsFlag} (${[...index().byWs.keys()].filter(Boolean).join(', ') || 'this project has none'})`);
-  // --milestone -> its index entry; null without the flag; an error when unknown or ambiguous.
+  // Throws for an unknown or ambiguous --milestone.
   const milestoneEntry = () => {
     if (!flags.milestone) return { entry: null };
     let hit = index().find(flags.milestone, wsFlag === undefined ? undefined : (wsFlag || null));
@@ -253,15 +236,12 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     return { entry: hit[0] };
   };
   const label = (m) => m.version || m.slug;
-  // Where a phase lives: { ws, dir, milestone }. The live scope that owns it, else the one
-  // milestone (an archived one) that holds it.
   const phaseHome = (ph) => {
     const sc = scopeFor(ph);
     if (scopes.liveOwns(d, sc.dir, ph)) return { ...sc, milestone: index().current(sc.ws || null, ph) };
     const held = index().milestonesFor(ph);
     return held.length === 1 ? { ws: held[0].ws || null, dir: held[0].scope, milestone: label(held[0]) } : { ...sc, milestone: null };
   };
-  // ws and milestone recorded on a new row for this phase (or quick task).
   const rowScope = (phaseArg, entry) => {
     if (entry) return { ws: entry.ws, milestone: label(entry) };
     const pp = ledger.parsePhase(phaseArg);
@@ -273,10 +253,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   };
 
   if (sub === 'commit') {
-    // execute:post step: sweeps the ledger rows and calibration written during planning and
-    // execution into history, as GSD does with its own artifacts. gsd-core dispatches it after
-    // phase execution and `/gsd-quick --full` only: plain /gsd-quick and /gsd-quick-batch never
-    // do (an upstream gap), so their main-checkout rows wait for the next execute:post.
+    // execute:post commits planning and execution rows. gsd-core never dispatches it after plain
+    // /gsd-quick or /gsd-quick-batch (upstream gap), so their rows wait.
     const r = commitMusk(d, P, flags.message || 'docs(musk): ledger and calibration');
     const f = paths.foreignDirty(d, P);
     return emit(f ? { ...r, foreign_dirty: f } : r, `musk: commit ${verdictText(r)}` + (f ? `\n${foreignLine(f)}` : ''));
@@ -297,9 +275,9 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'confirm') {
-    // Append-only, like reinstate: never rewrite a cut row.
+    // Append-only: never rewrite a cut row.
     if (!pos.length) return fail('usage: musk confirm <id>... [--reason <text>]');
-    // All ids are checked before any row is written, so a typo confirms nothing.
+    // All ids are checked before any write, so a typo confirms nothing.
     const { added, error: err } = ledger.withLock(d, stateDir, () => {
       const rows = ledger.readLedger(d, stateDir);
       const out = [];
@@ -329,7 +307,6 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'attribute') {
-    // Append-only: places cuts in a milestone (and its workstream) after the fact.
     if (!pos.length) return fail('usage: musk attribute <id>... --milestone <version> [--workstream <name>]');
     if (!flags.milestone) return fail('--milestone is required');
     const { entry, error: mErr } = milestoneEntry();
@@ -384,12 +361,11 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     const config = muskConfig(d, sc.dir, rootPlanDir);
     if (config.enabled === false) return emit({ phase, recorded: null, action: 'none' }, 'musk: disabled');
     if (!phase) return emit({ phase: flags.phase ?? null, recorded: null, action: 'none' }, `musk: no phase check for ${flags.phase ?? '(none)'}`);
-    // The milestone pass is due here too: discuss is optional, and a project planned straight from
-    // its roadmap would otherwise never get it (the verify:post reminder only reaches the user).
+    // Due here too: discuss is optional, so a project planned straight from its roadmap would never
+    // get the milestone pass.
     const ms = milestoneStatus(d, sc.dir, stateDir, rootPlanDir, root).report;
-    // The host read this phase's requirement IDs before the planner started and hands the same
-    // list to the plan checker and the coverage gate, so a requirement deferred from here would be
-    // flagged as missing. At plan time this phase's requirement cuts are therefore proposals only.
+    // The plan checker and coverage gate hold the requirement ids read before planning, so
+    // requirement cuts at plan time are only proposals.
     const msLine = ms.pass_due ? `musk: the milestone pass never ran. Before anything else, invoke skill \`gsd-musk-roadmap\` with \`auto ${phase}\`, but leave phase ${phase}'s own requirements in place (log their cuts with --status proposed), then continue below.\n` : '';
     const rows = ledger.readLedger(d, stateDir);
     const { milestone } = phaseHome(phase);
@@ -401,8 +377,8 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
       if (ctxFile && /\bmusk\b/i.test(d.fs.readFileSync(path.join(pd.dir, ctxFile), 'utf8'))) evidence = 'context';
     }
     if (evidence) return emit({ phase, recorded: true, evidence, action: ms.pass_due ? 'run-milestone-pass' : 'none' }, `${msLine}musk: pass recorded for phase ${phase}`);
-    // Not the discuss:pre text: that one defers cuts into CONTEXT.md's Deferred Ideas, which the
-    // planner must leave out of its plans while the checker still demands every requirement ID.
+    // Not the discuss:pre text: the planner skips Deferred Ideas while the checker demands every
+    // requirement ID.
     const text = [
       `musk: no subtraction pass recorded for phase ${phase}. Run it now, before you plan. The phase's requirement IDs are fixed and the plan checker demands each one, so scope cuts are proposals only:`,
       `1. Each requirement and success criterion needs an owner: a user statement, a PROJECT.md goal, a SPEC or ADR, or an owned item's dependency. Flag those that are ownerless, duplicated or nice-to-have; never security mitigations, locked decisions, anything the user asked for, tests guarding behaviour that remains, or api-coverage rows.`,
@@ -415,7 +391,6 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   }
 
   if (sub === 'milestone-check') {
-    // --milestone: a past (archived) or other milestone; --phase: the scope that owns the phase.
     const { entry, error: mErr } = milestoneEntry();
     if (mErr) return fail(mErr);
     const sc = entry ? { ws: entry.ws, dir: entry.scope } : flags.phase !== undefined ? scopeFor(flags.phase) : { ws: P.ws, dir: planDir };
@@ -428,8 +403,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     const ph = planning.normPhase(flags.phase);
     const { entry, error: mErr } = milestoneEntry();
     if (mErr) return fail(mErr);
-    // The phase dir: in --milestone's archive, else in the scope that owns the phase, else in the
-    // one milestone (live or archived) that holds it.
+    // --milestone's archive, else the owning scope, else the one milestone holding the phase.
     let at = null;
     if (entry) {
       if (!entry.dirs[ph]) return fail(`phase ${flags.phase} has no dir in milestone ${flags.milestone}`);
@@ -454,7 +428,6 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     if (flags.since !== undefined && Number.isNaN(Date.parse(flags.since))) return fail('--since must be an ISO date');
     const m = cal.measure(d, P.mainRoot, { since: flags.since, rootPlanDir, rows: ledger.readLedger(d, stateDir) });
     const c = m.calibration;
-    // --out writes elsewhere (e.g. a scratch dir) instead of the project's calibration.json.
     if (flags.out) {
       const file = path.resolve(flags.out);
       cal.writeCalibration(d, file, c);
@@ -462,23 +435,21 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     }
     const file = cal.calibrationPath(stateDir);
     const { kept } = cal.saveCalibration(d, stateDir, m);
-    // The project's calibration is musk state like the ledger: committed where it was written.
     const commit = commitMusk(d, P, 'docs(musk): calibration');
     const f = paths.foreignDirty(d, P);
     const text = textCalibration(c, file) + (kept ? `\n${keptText(c, flags.since)}` : '') + (commit.ok ? '' : ` (musk files not committed: ${verdictText(commit)})`) + (f ? `\n${foreignLine(f)}` : '');
     return emit({ ...c, ...(kept ? { kept } : {}), commit, ...(f ? { foreign_dirty: f } : {}) }, text);
   }
 
-  // stats; `record` is the verify:post step (`stats --record` before 0.5.3: a manifest command
-  // may not carry flags, so that form was rejected by conforming hosts).
+  // `record` exists because a manifest command may not carry flags.
   if (sub === 'record') flags.record = true;
   let calibration = cal.readCalibration(d, stateDir);
-  let fresh = null; // this run's own measurement, the only one a snapshot records
+  let fresh = null; // Only this run's measurement is snapshotted.
   let kept = false;
   const rows = ledger.readLedger(d, stateDir);
   if (flags.record) {
-    // [inferred] verify:post refreshes calibration first so the snapshot measures the phase that
-    // just finished; it costs CPU seconds, not model tokens.
+    // Refreshes calibration first so the snapshot measures the just-finished phase; costs CPU, no
+    // model tokens.
     const m = cal.measure(d, P.mainRoot, { rootPlanDir, rows });
     fresh = m.calibration;
     ({ calibration, kept } = cal.saveCalibration(d, stateDir, m));
@@ -486,8 +457,7 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   const { entry, error: mErr } = milestoneEntry();
   if (mErr) return fail(mErr);
   const ph = flags.phase !== undefined ? planning.normPhase(flags.phase) : null;
-  // The phase's scope: --milestone's, --workstream's, else where the phase lives (verify:post runs
-  // without --ws).
+  // verify:post runs without --ws.
   const wsScope = !entry && ph && wsFlag !== undefined ? index().scopes.find((s) => (s.ws || '') === wsFlag) : null;
   const sc = entry ? { ws: entry.ws, dir: entry.scope, milestone: label(entry) }
     : wsScope ? { ws: wsScope.ws, dir: wsScope.dir, milestone: index().current(wsScope.ws, ph) }
@@ -500,14 +470,13 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
   };
   const s = computeStats(d, rows, calibration, opts);
   if (flags.record) {
-    // A snapshot keeps one phase's cost. verify:post also runs from milestone-level commands, which
-    // have no phase, and STATE.md's current one can be another: without a phase there is no row.
+    // verify:post also runs from milestone commands, and STATE.md's phase can be another: no phase,
+    // no row.
     if (ph) {
       const snap = snapshotRow(s, auditPhase(d, sc.dir, ph), fresh, now(), { ws: sc.ws, milestone: sc.milestone });
       ledger.withLock(d, stateDir, () => ledger.append(d, stateDir, snap));
     }
-    // The verify:post step runs this with --raw into the orchestrator's context on every phase,
-    // so it prints one line whatever the output mode.
+    // Runs every phase with --raw into the orchestrator's context, so it prints one line.
     const pending = ledger.cuts(rows).filter((c) => c.unreviewed).length;
     const due = dueStep(d, sc.dir, s.phase, stateDir, rootPlanDir);
     let line = `musk: net ${fmtQ(s.net)}` + (pending ? `; ${pending} inferred cut(s) unreviewed` : '');
@@ -515,7 +484,6 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
     else if (pending) line += ', reviewed by /gsd-musk-retro at milestone end';
     if (!ph) line += flags.phase ? `; ${flags.phase} is not a phase number, so no snapshot` : '; no phase given, so no snapshot: pass --phase <N>';
     if (kept) line += `; ${keptText(fresh)}`;
-    // verify:post: commit this phase's measurements with the rest of the phase's docs.
     const c = commitMusk(d, P, ph ? `docs(musk): phase ${ph} measurements` : 'docs(musk): calibration');
     if (!c.ok) line += ` (musk files not committed: ${verdictText(c)})`;
     const f = paths.foreignDirty(d, P);
@@ -529,7 +497,6 @@ function routeMuskCommand({ args, cwd, raw, error, deps } = {}) {
 module.exports = { routeMuskCommand, parseArgs, commitVerdict };
 
 if (require.main === module) {
-  // Standalone: node musk-router.cjs <sub> [...] [--cwd <project>]
   const argv = process.argv.slice(2);
   let cwd = process.cwd();
   const i = argv.indexOf('--cwd');

@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 
-// Regenerates the numbers in docs/stats.md from real GSD projects (read-only).
-//   node scripts/real-world-stats.cjs <project-dir>... [--json | --samples]
-// --samples prints each project's raw per-unit samples (JSON) for pooling across runs.
-// Output is anonymised: projects are labelled by letter, language and phase count, never by path.
+// Regenerates docs/stats.md numbers from real GSD projects (read-only): `node
+// scripts/real-world-stats.cjs <project-dir>... [--json --samples]`. Output is anonymised, never
+// paths.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,8 +21,7 @@ const LEAN_MAX = 3;
 const MARKERS = [['pubspec.yaml', 'Dart'], ['Cargo.toml', 'Rust'], ['build.gradle', 'Kotlin'], ['build.gradle.kts', 'Kotlin'],
   ['pyproject.toml', 'Python'], ['setup.py', 'Python'], ['requirements.txt', 'Python'], ['tsconfig.json', 'TypeScript'],
   ['package.json', 'JavaScript'], ['extension.js', 'JavaScript']];
-// Build marker in the project root, then one level down, then the conventional parent dir name (a
-// project that is only planned has no build file yet).
+// A project only planned has no build file, hence the parent dir name fallback.
 function language(deps, dir) {
   const find = (d) => (MARKERS.find(([f]) => deps.fs.existsSync(path.join(d, f))) || [])[1];
   const subs = deps.fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules');
@@ -37,8 +35,7 @@ function countFiles(deps, dir) {
   return n;
 }
 
-// Ceremony shape from every phase dir of every scope (the root, live and archived workstreams,
-// current and archived milestones), including duplicate phase numbers.
+// Includes duplicate phase numbers.
 function shape(deps, planDir) {
   const phases = [];
   for (const s of scopes(deps, planDir)) {
@@ -53,8 +50,7 @@ function shape(deps, planDir) {
   return phases;
 }
 
-// Token samples from this project's transcripts, attributed exactly as `musk calibrate` does
-// (lib/calibrate.cjs samples(): every scope, ledger snapshots for pruned phases).
+// Attributed exactly as `musk calibrate` does.
 function tokens(deps, dir, planDir) {
   const s = samples(deps, dir, { rootPlanDir: planDir, rows: readLedger(deps, planDir) });
   if (!s.scanned || !s.scanned.records.length) return null;
@@ -106,8 +102,8 @@ function render(projects) {
   row(['Project', 'Executed task', 'Phase', 'Quick task', 'Requirement', 'Per-plan overhead (fit)', 'Per task (fit)', 'Fit r² (exec ~ tasks)']);
   row(['---', '---', '---', '---', '---', '---', '---', '---']);
   for (const p of all) {
-    // The fit columns are calibrate's per_plan_overhead and per_task (null when the fit's
-    // intercept or slope is not positive); r² is shown from 2 plans, the prices from MIN_SAMPLES.
+    // Fit columns are null for a non-positive intercept or slope; r² from 2 plans, prices from
+    // MIN_SAMPLES.
     const pts = metric(p, 'points');
     const f = fit(pts);
     const fp = fitPrices(pts);
@@ -127,7 +123,6 @@ function render(projects) {
     row([p.label, tok(t.total), tok(t.cache_read), med(metric(p, 'task_cr')), med(metric(p, 'phase_cr')), med(metric(p, 'quick_cr')), pct(t.attributed, t.total), range(p.t ? [p] : withT)]);
   }
 
-  // Where the tokens go (pooled).
   const buckets = {};
   withT.forEach((p) => Object.entries(p.t.byBucket).forEach(([b, v]) => { buckets[b] = (buckets[b] || 0) + v; }));
   const total = sum('total');
@@ -149,7 +144,6 @@ function render(projects) {
     row([p.label, p.t.points.length, pct(e, g), pct(g - e, g)]);
   }
 
-  // Ceremony shape.
   out.push('', '### Ceremony shape (every phase dir with ≥1 plan)', '');
   row(['Project', 'Phases', 'Plans/phase p50', 'Tasks/plan p50', 'Plans with 1–2 tasks', 'Phases ≤3 tasks (lean-eligible)', 'Phases with merge candidates', 'Files/phase dir p25/p50/p75']);
   row(['---', '---', '---', '---', '---', '---', '---', '---']);
@@ -174,8 +168,7 @@ function render(projects) {
   out.push('', `Plan size distribution (pooled, n=${pooled.tasks.length} plans): ` +
     ['1', '2', '3', '4', '5', '6+'].map((k) => `${k} task${k === '1' ? '' : 's'}: ${hist[k] || 0} (${pct(hist[k] || 0, pooled.tasks.length)})`).join(', ') + '.');
 
-  // Illustrative estimate: musk pricing over the audited shape, priced with pooled measured prices.
-  // Priced as `calibrate` would price the pooled samples: fit-derived per_task and overhead.
+  // Priced as `calibrate` would price the pooled samples.
   const pooledFit = fitPrices(cat(withT, 'points'));
   const cal = { prices: { per_phase: summary(cat(withT, 'phase')), per_quick_task: summary(cat(withT, 'quick')), per_task: pooledFit.per_task, per_req: summary(cat(withT, 'req')), per_plan_overhead: pooledFit.per_plan_overhead } };
   const prices = effectivePrices(cal);
@@ -212,9 +205,7 @@ if (require.main === module) {
   }
 }
 
-// Raw per-unit samples per project, to pool with other runs (pooled quantiles are taken over the
-// concatenated samples, never over project medians). `points` are executor tokens per plan (y)
-// against its task count (x), the input of the least-squares fit.
+// Pooled over concatenated samples, never project medians.
 function rawSamples(projects) {
   return projects.filter((p) => p.t).map(({ label, t }) => ({
     label, task: t.task, phase: t.phase, quick: t.quick, req: t.req, points: t.points,
